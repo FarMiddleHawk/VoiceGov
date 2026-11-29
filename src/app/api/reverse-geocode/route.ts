@@ -3,6 +3,7 @@ import {
   buildLocationFromNominatim,
   NominatimReverseResponse,
 } from "@/lib/municipalities";
+import { getServerSecret } from "@/lib/server-env";
 
 interface GoogleGeocodeResponse {
   status: string;
@@ -64,13 +65,34 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Valid latitude and longitude parameters are required." }, { status: 400 });
   }
   try {
-    const key = process.env.GOOGLE_MAPS_SERVER_KEY?.trim();
-    let data = key ? await googleReverse(lat, lon, key).catch(() => null) : null;
-    if (!data) data = await nominatimReverse(lat, lon);
+    const key = getServerSecret("GOOGLE_MAPS_SERVER_KEY");
+    const [googleData, osmData] = await Promise.all([
+      key ? googleReverse(lat, lon, key).catch(() => null) : Promise.resolve(null),
+      nominatimReverse(lat, lon).catch(() => null),
+    ]);
+
+    const data: NominatimReverseResponse | null = googleData
+      ? {
+          display_name: googleData.display_name || osmData?.display_name,
+          address: {
+            ...osmData?.address,
+            ...googleData.address,
+            ward: osmData?.address?.ward || googleData.address?.ward,
+            neighbourhood:
+              osmData?.address?.neighbourhood || googleData.address?.neighbourhood,
+          },
+        }
+      : osmData;
+
     if (!data) {
-      return NextResponse.json({ error: "Unable to look up this location. Please choose your ward manually." }, { status: 502 });
+      return NextResponse.json(
+        { error: "Unable to look up this location. Please choose your ward manually." },
+        { status: 502 }
+      );
     }
-    return NextResponse.json({ location: buildLocationFromNominatim(data, lat, lon) });
+    return NextResponse.json({
+      location: buildLocationFromNominatim(data, lat, lon),
+    });
   } catch {
     return NextResponse.json({ error: "Location lookup failed. Please choose your ward manually." }, { status: 502 });
   }

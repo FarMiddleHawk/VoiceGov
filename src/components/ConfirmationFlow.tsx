@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { getUiCopy } from "@/lib/i18n";
+import { formatWardDisplay, getUiCopy } from "@/lib/i18n";
 import { LanguageOption, LocationInfo, ProcessedGrievance } from "@/lib/types";
 import {
   GlassCard,
@@ -61,6 +61,8 @@ export function ConfirmationFlow({
       ? grievance.summaryInUserLanguage
       : grievance.summary;
 
+  const displayWard = formatWardDisplay(location.ward, language.code);
+
   useEffect(() => {
     headingRef.current?.focus();
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -82,7 +84,7 @@ export function ConfirmationFlow({
 
   async function copyReceipt() {
     if (!ticket) return;
-    const text = `VoiceGov Grievance Ticket\nID: ${ticket.id}\n${copy.categoryKey}: ${displayCategory}\n${copy.departmentKey}: ${displayDepartment}\n${copy.wardAndBodyKey}: ${location.ward}, ${location.authority}\n${copy.summaryKey}: ${displaySummary}\n${copy.filedKey}: ${ticket.at}`;
+    const text = `VoiceGov Grievance Ticket\nID: ${ticket.id}\n${copy.categoryKey}: ${displayCategory}\n${copy.departmentKey}: ${displayDepartment}\n${copy.wardAndBodyKey}: ${displayWard}, ${location.authority}\n${copy.summaryKey}: ${displaySummary}\n${copy.filedKey}: ${ticket.at}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(copy.copiedMsg);
@@ -143,7 +145,7 @@ export function ConfirmationFlow({
           </div>
           <Row k={copy.categoryKey} v={displayCategory} />
           <Row k={copy.departmentKey} v={displayDepartment} />
-          <Row k={copy.wardAndBodyKey} v={`${location.ward}, ${location.authority}`} />
+          <Row k={copy.wardAndBodyKey} v={`${displayWard}, ${location.authority}`} />
           <Row k={copy.summaryKey} v={displaySummary} />
           <Row k={copy.filedKey} v={ticket.at} />
           <LimeBadge>{copy.registeredBadge}</LimeBadge>
@@ -239,7 +241,7 @@ export function ConfirmationFlow({
             >
               {copy.step2Title}
             </h2>
-            <Row k={copy.wardKey} v={location.ward} />
+            <Row k={copy.wardKey} v={displayWard} />
             <Row k={copy.municipalBodyKey} v={location.authority} />
             <Row k={copy.departmentKey} v={displayDepartment} />
           </>
@@ -256,7 +258,7 @@ export function ConfirmationFlow({
             <p className="mb-2 text-[16px] leading-relaxed">
               {copy.finalSubmitPrompt(
                 displayCategory,
-                location.ward,
+                displayWard,
                 location.authority
               )}
             </p>

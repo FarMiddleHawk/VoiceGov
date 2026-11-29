@@ -1,9 +1,30 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
+import { getServerSecret } from "@/lib/server-env";
 import { LanguageOption, LocationInfo, ProcessedGrievance } from "@/lib/types";
 
 const PRIMARY_MODEL = "gemini-3.8-flash";
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
+const PRIMARY_TIMEOUT_MS = 5500;
+const FALLBACK_TIMEOUT_MS = 12000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 interface ProcessVoiceRequestBody {
   mode?: "analyze" | "transcribe";
@@ -101,17 +122,22 @@ function buildPrompt(
 async function generateWithModel(
   ai: GoogleGenAI,
   model: string,
-  prompt: string
+  prompt: string,
+  timeoutMs: number
 ): Promise<Omit<ProcessedGrievance, "modelUsed">> {
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      temperature: 0.2,
-      responseMimeType: "application/json",
-      responseSchema: RESPONSE_SCHEMA,
-    },
-  });
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+        responseSchema: RESPONSE_SCHEMA,
+      },
+    }),
+    timeoutMs,
+    model
+  );
 
   const rawText = response.text?.trim();
   if (!rawText) {
@@ -148,30 +174,35 @@ async function transcribeAudioWithModel(
   model: string,
   audioBase64: string,
   audioMimeType: string,
-  language: LanguageOption
+  language: LanguageOption,
+  timeoutMs: number
 ): Promise<string> {
-  const response = await ai.models.generateContent({
-    model,
-    contents: [
-      {
-        role: "user",
-        parts: [
-          {
-            inlineData: {
-              mimeType: audioMimeType,
-              data: audioBase64,
+  const response = await withTimeout(
+    ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              inlineData: {
+                mimeType: audioMimeType,
+                data: audioBase64,
+              },
             },
-          },
-          {
-            text: `Transcribe this spoken civic grievance accurately in ${language.englishName} (${language.nativeName}) using its authentic script. Return ONLY the verbatim transcript text with no commentary or quotes.`,
-          },
-        ],
+            {
+              text: `Transcribe this spoken civic grievance accurately in ${language.englishName} (${language.nativeName}) using its authentic script. Return ONLY the verbatim transcript text with no commentary or quotes.`,
+            },
+          ],
+        },
+      ],
+      config: {
+        temperature: 0.2,
       },
-    ],
-    config: {
-      temperature: 0.2,
-    },
-  });
+    }),
+    timeoutMs,
+    model
+  );
 
   const text = response.text?.trim() ?? "";
   if (!text) {
@@ -181,7 +212,7 @@ async function transcribeAudioWithModel(
 }
 
 export async function POST(request: NextRequest) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = getServerSecret("GEMINI_API_KEY");
   if (!apiKey) {
     return NextResponse.json(
       {
@@ -225,36 +256,38 @@ export async function POST(request: NextRequest) {
     try {
       const transcriptText = await transcribeAudioWithModel(
         ai,
-        PRIMARY_MODEL,
+        FALLBACK_MODEL,
         audioBase64,
         audioMimeType,
-        language
+        language,
+        FALLBACK_TIMEOUT_MS
       );
       return NextResponse.json({
         transcript: transcriptText,
-        modelUsed: PRIMARY_MODEL,
+        modelUsed: FALLBACK_MODEL,
       });
-    } catch (primaryErr) {
+    } catch (fastErr) {
       console.warn(
-        `[VoiceGov] Primary audio transcription ${PRIMARY_MODEL} failed, falling back to ${FALLBACK_MODEL}:`,
-        primaryErr
+        `[VoiceGov] Fast audio transcription ${FALLBACK_MODEL} failed, trying ${PRIMARY_MODEL}:`,
+        fastErr
       );
       try {
-        const fallbackText = await transcribeAudioWithModel(
+        const primaryText = await transcribeAudioWithModel(
           ai,
-          FALLBACK_MODEL,
+          PRIMARY_MODEL,
           audioBase64,
           audioMimeType,
-          language
+          language,
+          PRIMARY_TIMEOUT_MS
         );
         return NextResponse.json({
-          transcript: fallbackText,
-          modelUsed: FALLBACK_MODEL,
+          transcript: primaryText,
+          modelUsed: PRIMARY_MODEL,
         });
-      } catch (fallbackErr) {
+      } catch (primaryErr) {
         console.error(
-          `[VoiceGov] Fallback audio transcription ${FALLBACK_MODEL} failed:`,
-          fallbackErr
+          `[VoiceGov] Audio transcription ${PRIMARY_MODEL} also failed:`,
+          primaryErr
         );
         return NextResponse.json(
           {
@@ -287,7 +320,7 @@ export async function POST(request: NextRequest) {
   const prompt = buildPrompt(transcript, language, location);
 
   try {
-    const result = await generateWithModel(ai, PRIMARY_MODEL, prompt);
+    const result = await generateWithModel(ai, PRIMARY_MODEL, prompt, PRIMARY_TIMEOUT_MS);
     return NextResponse.json({
       grievance: { ...result, modelUsed: PRIMARY_MODEL },
     });
@@ -298,7 +331,7 @@ export async function POST(request: NextRequest) {
     );
 
     try {
-      const fallbackResult = await generateWithModel(ai, FALLBACK_MODEL, prompt);
+      const fallbackResult = await generateWithModel(ai, FALLBACK_MODEL, prompt, FALLBACK_TIMEOUT_MS);
       return NextResponse.json({
         grievance: { ...fallbackResult, modelUsed: FALLBACK_MODEL },
       });

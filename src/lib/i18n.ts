@@ -319,3 +319,12 @@ export function getUiCopy(languageCode: string): UiCopy {
   if (languageCode === "ta") return TA_COPY;
   return EN_COPY;
 }
+
+export function formatWardDisplay(ward: string, languageCode: string): string {
+  if (languageCode !== "ta") return ward;
+  return ward
+    .replace(/\bWard\b/gi, "வார்டு")
+    .replace(/\bDivision\b/gi, "பிரிவு")
+    .replace(/\bCircle\b/gi, "வட்டம்")
+    .replace(/\bZone\b/gi, "மண்டலம்");
+}

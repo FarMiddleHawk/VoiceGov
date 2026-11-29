@@ -107,8 +107,8 @@ export function VoiceIntake({
             : "";
 
       const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 24000 })
+        : new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
 
       chunksRef.current = [];
       recorder.ondataavailable = (e) => {
@@ -132,11 +132,14 @@ export function VoiceIntake({
 
         setTranscribing(true);
         setMsg(cInner.transcribingAudioMsg(language));
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 20000);
         try {
           const audioBase64 = await blobToBase64(blob);
           const res = await fetch("/api/process-voice", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
             body: JSON.stringify({
               mode: "transcribe",
               audioBase64,
@@ -157,8 +160,13 @@ export function VoiceIntake({
           );
           setMsg(cInner.transcribedDoneMsg);
         } catch (err) {
-          setMsg(err instanceof Error ? err.message : cInner.voiceStoppedMsg);
+          if (err instanceof DOMException && err.name === "AbortError") {
+            setMsg(cInner.voiceStoppedMsg);
+          } else {
+            setMsg(err instanceof Error ? err.message : cInner.voiceStoppedMsg);
+          }
         } finally {
+          window.clearTimeout(timeoutId);
           setTranscribing(false);
         }
       };

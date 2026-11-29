@@ -14,7 +14,7 @@ import {
   LiquiThemeProvider,
 } from "@/components/ui/glass";
 import { Cta, GhostPill, H1, Sub } from "@/components/ui/Controls";
-import { getUiCopy } from "@/lib/i18n";
+import { formatWardDisplay, getUiCopy } from "@/lib/i18n";
 import { SUPPORTED_LANGUAGES } from "@/lib/languages";
 import { LanguageOption, LocationInfo, ProcessedGrievance } from "@/lib/types";
 
@@ -196,7 +196,7 @@ export function VoiceGovApp() {
                   >
                     <div className="min-w-0 flex-1">
                       <p className="text-[16px] font-bold tracking-[-0.01em] text-[#17181a]">
-                        {location.ward}
+                        {formatWardDisplay(location.ward, language.code)}
                       </p>
                       <p className="text-[13px] font-medium text-[#17181a]/75">
                         {location.authorityShort}

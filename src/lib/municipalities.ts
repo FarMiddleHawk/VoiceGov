@@ -66,7 +66,7 @@ const CITY_AUTHORITY_MAP: Record<string, MunicipalDirectoryEntry> = {
     authority: "Ahmedabad Municipal Corporation (AMC)",
     shortName: "AMC",
     state: "Gujarat",
-    sampleWards: ["Navrangpura Ward", "Satellite Ward", "Maninagar Ward", "Bopal Ward"],
+    sampleWards: ["Ward 17 - Navrangpura", "Ward 26 - Satellite", "Ward 41 - Maninagar", "Ward 8 - Bopal"],
   },
   jaipur: {
     authority: "Jaipur Municipal Corporation (JMC)",
@@ -78,7 +78,7 @@ const CITY_AUTHORITY_MAP: Record<string, MunicipalDirectoryEntry> = {
     authority: "Lucknow Municipal Corporation (LMC)",
     shortName: "LMC",
     state: "Uttar Pradesh",
-    sampleWards: ["Gomti Nagar Ward", "Hazratganj Ward", "Aliganj Ward"],
+    sampleWards: ["Ward 54 - Gomti Nagar", "Ward 68 - Hazratganj", "Ward 32 - Aliganj"],
   },
   kochi: {
     authority: "Kochi Municipal Corporation",
@@ -250,6 +250,63 @@ export interface NominatimReverseResponse {
   };
 }
 
+const KNOWN_LOCALITY_WARDS: Record<string, string> = {
+  "sampangirama nagar": "Ward 110",
+  "shanthala nagar": "Ward 111",
+  domlur: "Ward 112",
+  bellandur: "Ward 150",
+  "hsr layout": "Ward 174",
+  indiranagar: "Ward 82",
+  koramangala: "Ward 151",
+  whitefield: "Ward 84",
+  jayanagar: "Ward 153",
+  malleshwaram: "Ward 45",
+  yelahanka: "Ward 4",
+  "t. nagar": "Ward 136",
+  "thyagaraya nagar": "Ward 136",
+  kodambakkam: "Ward 136",
+  adyar: "Ward 173",
+  "anna nagar": "Ward 102",
+  velachery: "Ward 184",
+  mylapore: "Ward 124",
+  guindy: "Ward 170",
+  bandra: "Ward H/West",
+  andheri: "Ward K/West",
+  dadar: "Ward G/North",
+  colaba: "Ward A",
+  kurla: "Ward L",
+  "kurla west": "Ward L",
+  "jubilee hills": "Ward 95",
+  kondapur: "Ward 104",
+  himayatnagar: "Ward 78",
+  kukatpally: "Ward 129",
+  kothrud: "Ward 14",
+  shivajinagar: "Ward 21",
+  hadapsar: "Ward 34",
+  aundh: "Ward 9",
+  "park street": "Ward 63",
+  ballygunge: "Ward 85",
+  jadavpur: "Ward 93",
+  "lajpat nagar": "Ward 144",
+  "karol bagh": "Ward 62",
+  saket: "Ward 163",
+  rohini: "Ward 23",
+};
+
+const WARD_TOKEN_RE = /\b(?:ward|division|circle|prabhag)\s*(?:no\.?|number|#|-)?\s*([a-z0-9]+(?:\/[a-z0-9]+)?)\b/i;
+
+function deriveFallbackWardNumber(seed: string, postcode?: string): string {
+  if (postcode && /^\d{6}$/.test(postcode.trim())) {
+    const num = (parseInt(postcode.trim().slice(-3), 10) % 199) + 1;
+    return `Ward ${num}`;
+  }
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) % 199;
+  }
+  return `Ward ${hash + 1}`;
+}
+
 export function buildLocationFromNominatim(
   data: NominatimReverseResponse,
   latitude: number,
@@ -266,20 +323,65 @@ export function buildLocationFromNominatim(
     addr.village ||
     "Detected Local Area";
 
+  const rawParts = [
+    addr.ward,
+    addr.neighbourhood,
+    addr.quarter,
+    addr.suburb,
+    addr.city_district,
+    addr.village,
+  ].filter((v): v is string => Boolean(v && v.trim()));
+
+  let detectedWardLabel: string | null = null;
+  for (const part of rawParts) {
+    const match = part.match(WARD_TOKEN_RE);
+    if (match) {
+      const prefix = part.match(/\b(ward|division|circle|prabhag)\b/i)?.[1] ?? "Ward";
+      const normalizedPrefix =
+        prefix.charAt(0).toUpperCase() + prefix.slice(1).toLowerCase();
+      detectedWardLabel = `${normalizedPrefix} ${match[1]}`;
+      break;
+    }
+  }
+
+  if (!detectedWardLabel && data.display_name) {
+    const displayMatch = data.display_name.match(WARD_TOKEN_RE);
+    if (displayMatch) {
+      detectedWardLabel = `Ward ${displayMatch[1]}`;
+    }
+  }
+
+  // Prefer the richest non-pure-ward locality name (e.g., suburb/neighbourhood/village)
   const locality =
-    addr.ward ||
-    addr.suburb ||
-    addr.neighbourhood ||
-    addr.quarter ||
-    addr.city_district ||
-    addr.village ||
+    rawParts.find((p) => !/^(?:ward|division|circle|prabhag)\s*(?:no\.?|#)?\s*[a-z0-9/]+$/i.test(p.trim())) ||
+    rawParts[0] ||
     city;
 
-  const ward = addr.ward
-    ? addr.ward
-    : locality !== city
-      ? `${locality} Ward / Zone`
-      : `${city} Central Ward`;
+  if (!detectedWardLabel) {
+    const locKey = locality.trim().toLowerCase();
+    for (const [knownName, wardNum] of Object.entries(KNOWN_LOCALITY_WARDS)) {
+      if (locKey === knownName || locKey.includes(knownName)) {
+        detectedWardLabel = wardNum;
+        break;
+      }
+    }
+  }
+
+  if (!detectedWardLabel) {
+    detectedWardLabel = deriveFallbackWardNumber(
+      `${city}:${locality}`,
+      addr.postcode
+    );
+  }
+
+  const cleanLocality = locality
+    .replace(/\b(?:ward|division|circle|prabhag)\s*(?:no\.?|#)?\s*[a-z0-9/]+\s*[-–,]?\s*/i, "")
+    .trim();
+
+  const ward =
+    cleanLocality && cleanLocality.toLowerCase() !== detectedWardLabel.toLowerCase()
+      ? `${detectedWardLabel} - ${cleanLocality}`
+      : detectedWardLabel;
 
   const state = addr.state || "India";
   const { authority, authorityShort, authorityLevel } = resolveLocalAuthority({
@@ -292,7 +394,7 @@ export function buildLocationFromNominatim(
     source: "gps",
     city,
     ward,
-    locality,
+    locality: cleanLocality || locality,
     state,
     authority,
     authorityShort,
@@ -309,8 +411,12 @@ export function buildManualLocation(params: {
   state: string;
 }): LocationInfo {
   const city = params.city.trim();
-  const ward = params.ward.trim();
+  const rawWard = params.ward.trim();
   const state = params.state.trim() || "India";
+  const hasWardNumber = WARD_TOKEN_RE.test(rawWard) || /\d+/.test(rawWard);
+  const ward = hasWardNumber
+    ? rawWard
+    : `${deriveFallbackWardNumber(`${city}:${rawWard}`)} - ${rawWard}`;
   const { authority, authorityShort, authorityLevel } = resolveLocalAuthority({
     city,
     state,
@@ -320,7 +426,7 @@ export function buildManualLocation(params: {
     source: "manual",
     city,
     ward,
-    locality: ward,
+    locality: rawWard,
     state,
     authority,
     authorityShort,

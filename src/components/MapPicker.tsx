@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getUiCopy } from "@/lib/i18n";
+import { formatWardDisplay, getUiCopy } from "@/lib/i18n";
 import { LocationInfo } from "@/lib/types";
 import { GlassCard, LimeBadge } from "@/components/ui/glass";
 import { GhostPill, GlassNotice } from "@/components/ui/Controls";
@@ -196,7 +196,7 @@ export function MapPicker({
         >
           <LimeBadge>{copy.detectedWardBadge}</LimeBadge>
           <p className="mt-2.5 text-[18px] font-bold tracking-[-0.01em] text-[#17181a]">
-            {location.ward}
+            {formatWardDisplay(location.ward, languageCode)}
           </p>
           <p className="text-[14px] font-medium text-[#17181a]/80">
             {location.authority}
