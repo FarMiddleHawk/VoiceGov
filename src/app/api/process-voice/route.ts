@@ -6,7 +6,10 @@ const PRIMARY_MODEL = "gemini-3.8-flash";
 const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 interface ProcessVoiceRequestBody {
+  mode?: "analyze" | "transcribe";
   transcript?: string;
+  audioBase64?: string;
+  audioMimeType?: string;
   language?: LanguageOption;
   location?: LocationInfo;
 }
@@ -39,6 +42,21 @@ const RESPONSE_SCHEMA = {
       description:
         "A polite, clear 1-2 sentence confirmation prompt written strictly in the user's chosen language and native script asking them to verify the issue summary and ward before filing.",
     },
+    categoryInUserLanguage: {
+      type: Type.STRING,
+      description:
+        "The same municipal grievance category translated into the user's chosen language and native script (or English if English is chosen).",
+    },
+    departmentInUserLanguage: {
+      type: Type.STRING,
+      description:
+        "The municipal department name translated/explained in the user's chosen language and native script (or English if English is chosen).",
+    },
+    summaryInUserLanguage: {
+      type: Type.STRING,
+      description:
+        "Clear 1-2 sentence summary of the grievance written strictly in the user's chosen language and native script.",
+    },
   },
   required: [
     "category",
@@ -46,6 +64,9 @@ const RESPONSE_SCHEMA = {
     "ward",
     "summary",
     "confirmationPromptInUserLanguage",
+    "categoryInUserLanguage",
+    "departmentInUserLanguage",
+    "summaryInUserLanguage",
   ],
 };
 
@@ -71,6 +92,7 @@ function buildPrompt(
     `3. ward: Confirm "${location.ward}" (include specific street/landmark from transcript if helpful).`,
     "4. summary: Clear, factual English summary (1-2 sentences) capturing exact issue, duration, and location cues.",
     `5. confirmationPromptInUserLanguage: Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script, summarizing the issue and ward and asking the citizen to confirm before submitting.`,
+    `6. categoryInUserLanguage, departmentInUserLanguage, summaryInUserLanguage: Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script so the citizen sees the entire UI in their chosen language.`,
     "",
     `Citizen Complaint Transcript:\n"""${transcript}"""`,
   ].join("\n");
@@ -115,7 +137,47 @@ async function generateWithModel(
     summary: parsed.summary.trim(),
     confirmationPromptInUserLanguage:
       parsed.confirmationPromptInUserLanguage.trim(),
+    categoryInUserLanguage: parsed.categoryInUserLanguage?.trim() || parsed.category.trim(),
+    departmentInUserLanguage: parsed.departmentInUserLanguage?.trim() || parsed.department.trim(),
+    summaryInUserLanguage: parsed.summaryInUserLanguage?.trim() || parsed.summary.trim(),
   };
+}
+
+async function transcribeAudioWithModel(
+  ai: GoogleGenAI,
+  model: string,
+  audioBase64: string,
+  audioMimeType: string,
+  language: LanguageOption
+): Promise<string> {
+  const response = await ai.models.generateContent({
+    model,
+    contents: [
+      {
+        role: "user",
+        parts: [
+          {
+            inlineData: {
+              mimeType: audioMimeType,
+              data: audioBase64,
+            },
+          },
+          {
+            text: `Transcribe this spoken civic grievance accurately in ${language.englishName} (${language.nativeName}) using its authentic script. Return ONLY the verbatim transcript text with no commentary or quotes.`,
+          },
+        ],
+      },
+    ],
+    config: {
+      temperature: 0.2,
+    },
+  });
+
+  const text = response.text?.trim() ?? "";
+  if (!text) {
+    throw new Error(`Empty transcription returned by ${model}`);
+  }
+  return text;
 }
 
 export async function POST(request: NextRequest) {
@@ -140,20 +202,77 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const transcript = body.transcript?.trim() ?? "";
   const language = body.language;
+  if (!language?.code || !language?.englishName || !language?.nativeName) {
+    return NextResponse.json(
+      { error: "Valid language selection is required." },
+      { status: 400 }
+    );
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
+
+  if (body.mode === "transcribe") {
+    const audioBase64 = body.audioBase64?.trim() ?? "";
+    const audioMimeType = body.audioMimeType?.trim() || "audio/webm";
+    if (!audioBase64) {
+      return NextResponse.json(
+        { error: "Audio data is required for transcription." },
+        { status: 400 }
+      );
+    }
+
+    try {
+      const transcriptText = await transcribeAudioWithModel(
+        ai,
+        PRIMARY_MODEL,
+        audioBase64,
+        audioMimeType,
+        language
+      );
+      return NextResponse.json({
+        transcript: transcriptText,
+        modelUsed: PRIMARY_MODEL,
+      });
+    } catch (primaryErr) {
+      console.warn(
+        `[VoiceGov] Primary audio transcription ${PRIMARY_MODEL} failed, falling back to ${FALLBACK_MODEL}:`,
+        primaryErr
+      );
+      try {
+        const fallbackText = await transcribeAudioWithModel(
+          ai,
+          FALLBACK_MODEL,
+          audioBase64,
+          audioMimeType,
+          language
+        );
+        return NextResponse.json({
+          transcript: fallbackText,
+          modelUsed: FALLBACK_MODEL,
+        });
+      } catch (fallbackErr) {
+        console.error(
+          `[VoiceGov] Fallback audio transcription ${FALLBACK_MODEL} failed:`,
+          fallbackErr
+        );
+        return NextResponse.json(
+          {
+            error:
+              "Could not transcribe audio right now. Please type your complaint or load a sample below.",
+          },
+          { status: 502 }
+        );
+      }
+    }
+  }
+
+  const transcript = body.transcript?.trim() ?? "";
   const location = body.location;
 
   if (transcript.length < 5) {
     return NextResponse.json(
       { error: "Please provide a spoken or typed complaint (at least 5 characters)." },
-      { status: 400 }
-    );
-  }
-
-  if (!language?.code || !language?.englishName || !language?.nativeName) {
-    return NextResponse.json(
-      { error: "Valid language selection is required." },
       { status: 400 }
     );
   }
@@ -165,7 +284,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const ai = new GoogleGenAI({ apiKey });
   const prompt = buildPrompt(transcript, language, location);
 
   try {

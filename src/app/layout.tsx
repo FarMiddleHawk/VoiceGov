@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0A1F44",
+  themeColor: "#f3f1ed",
 };
 
 export default function RootLayout({
@@ -20,7 +20,12 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen text-[#0A1F44] antialiased">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+        <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+      </head>
+      <body className="min-h-dvh bg-[#f3f1ed] font-sans text-[#17181a] antialiased selection:bg-[#e4f6a8]">
         <a href="#main-content" className="skip-link visually-hidden">
           Skip to main content
         </a>

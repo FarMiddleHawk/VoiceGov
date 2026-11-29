@@ -28,6 +28,9 @@ export interface ProcessedGrievance {
   ward: string;
   summary: string;
   confirmationPromptInUserLanguage: string;
+  categoryInUserLanguage?: string;
+  departmentInUserLanguage?: string;
+  summaryInUserLanguage?: string;
   modelUsed: string;
 }
 

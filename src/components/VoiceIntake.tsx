@@ -1,9 +1,16 @@
 "use client";
 
-import { Glass } from "@/components/Glass";
-
 import { useEffect, useRef, useState } from "react";
+import { getUiCopy } from "@/lib/i18n";
 import { LanguageOption, LocationInfo } from "@/lib/types";
+import {
+  GlassActionOrb,
+  GlassCard,
+  GlassChip,
+  GLASS_PILL_VARS,
+  LiquiGlass,
+} from "@/components/ui/glass";
+import { Cta, GlassNotice, H1, Sub } from "@/components/ui/Controls";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 interface Props {
@@ -16,109 +23,425 @@ interface Props {
   apiError: string | null;
 }
 
-export function VoiceIntake({ language, location, transcript, onTranscriptChange, onSubmitComplaint, isSubmitting, apiError }: Props) {
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf(",");
+      resolve(idx >= 0 ? result.slice(idx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error("Failed to read recorded audio."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export function VoiceIntake({
+  language,
+  location,
+  transcript,
+  onTranscriptChange,
+  onSubmitComplaint,
+  isSubmitting,
+  apiError,
+}: Props) {
+  const copy = getUiCopy(language.code);
+  const copyRef = useRef(copy);
+  copyRef.current = copy;
+
   const rec = useRef<any>(null);
-  const base = useRef("");
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const baseRef = useRef("");
+  const transcriptRef = useRef(transcript);
+
   const [listening, setListening] = useState(false);
-  const [supported, setSupported] = useState(true);
+  const [recordingMode, setRecordingMode] = useState<"speech" | "audio" | null>(
+    null
+  );
+  const [transcribing, setTranscribing] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [msg, setMsg] = useState("");
+  const [preferAudioFallback, setPreferAudioFallback] = useState(false);
 
   useEffect(() => {
-    const w = window as any;
-    setSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
-    return () => rec.current?.stop();
+    transcriptRef.current = transcript;
+  }, [transcript]);
+
+  useEffect(() => {
+    return () => {
+      rec.current?.abort?.();
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
   }, []);
 
+  async function startAudioFallback(reasonMessage?: string) {
+    const c = copyRef.current;
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setListening(false);
+      setRecordingMode(null);
+      setMsg(reasonMessage || c.speechBrowserUnsupported);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : MediaRecorder.isTypeSupported("audio/mp4")
+            ? "audio/mp4"
+            : "";
+
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      chunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+        setListening(false);
+        setRecordingMode(null);
+
+        const cInner = copyRef.current;
+        const blob = new Blob(chunksRef.current, {
+          type: recorder.mimeType || "audio/webm",
+        });
+        if (blob.size < 400) {
+          setMsg(cInner.noAudioCapturedMsg);
+          return;
+        }
+
+        setTranscribing(true);
+        setMsg(cInner.transcribingAudioMsg(language));
+        try {
+          const audioBase64 = await blobToBase64(blob);
+          const res = await fetch("/api/process-voice", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: "transcribe",
+              audioBase64,
+              audioMimeType: blob.type || "audio/webm",
+              language,
+            }),
+          });
+          const data = (await res.json()) as {
+            transcript?: string;
+            error?: string;
+          };
+          if (!res.ok || !data.transcript) {
+            throw new Error(data.error || cInner.voiceStoppedMsg);
+          }
+          const prefix = transcriptRef.current.trim();
+          onTranscriptChange(
+            prefix ? `${prefix} ${data.transcript}` : data.transcript
+          );
+          setMsg(cInner.transcribedDoneMsg);
+        } catch (err) {
+          setMsg(err instanceof Error ? err.message : cInner.voiceStoppedMsg);
+        } finally {
+          setTranscribing(false);
+        }
+      };
+
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecordingMode("audio");
+      setListening(true);
+      setMsg(reasonMessage || c.recordingAudioMsg(language));
+    } catch {
+      setListening(false);
+      setRecordingMode(null);
+      setMsg(c.micBlockedMsg);
+    }
+  }
+
+  function stopCurrentCapture() {
+    if (recordingMode === "audio") {
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
+      return;
+    }
+    rec.current?.stop();
+    setListening(false);
+    setRecordingMode(null);
+  }
+
   function toggle() {
-    if (listening) return rec.current?.stop();
+    if (transcribing) return;
+    if (listening) {
+      stopCurrentCapture();
+      return;
+    }
+
     const w = window as any;
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!Ctor) return setMsg("Voice input isn't supported in this browser. Please type your complaint below.");
+
+    if (!Ctor || preferAudioFallback) {
+      void startAudioFallback();
+      return;
+    }
+
     const r = new Ctor();
     r.lang = language.speechLocale;
     r.interimResults = true;
     r.continuous = true;
-    base.current = transcript ? transcript.trim() + " " : "";
+    baseRef.current = transcript ? `${transcript.trim()} ` : "";
+
+    let switchedToAudio = false;
+
     r.onresult = (e: any) => {
       let t = "";
       for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
-      onTranscriptChange(base.current + t);
+      onTranscriptChange(baseRef.current + t);
     };
-    r.onerror = (e: any) => setMsg(e.error === "not-allowed" ? "Microphone blocked. Please type your complaint below." : `Voice stopped (${e.error}). You can edit or type below.`);
-    r.onend = () => setListening(false);
+
+    r.onerror = (e: any) => {
+      const c = copyRef.current;
+      if (e.error === "network" || e.error === "service-not-allowed") {
+        switchedToAudio = true;
+        setPreferAudioFallback(true);
+        try {
+          r.abort();
+        } catch {
+          // Ignore abort errors
+        }
+        void startAudioFallback(c.switchedToAudioMsg);
+        return;
+      }
+
+      setListening(false);
+      setRecordingMode(null);
+      setMsg(
+        e.error === "not-allowed"
+          ? c.micBlockedMsg
+          : e.error === "no-speech"
+            ? c.noSpeechMsg
+            : c.voiceStoppedMsg
+      );
+    };
+
+    r.onend = () => {
+      if (!switchedToAudio) {
+        setListening(false);
+        setRecordingMode(null);
+      }
+    };
+
     try {
       r.start();
       rec.current = r;
+      setRecordingMode("speech");
       setListening(true);
       setMsg("");
     } catch {
-      setMsg("Could not start the microphone. Please type below.");
+      void startAudioFallback();
     }
   }
 
-  const ready = transcript.trim().length >= 5 && Boolean(location);
+  function loadSample() {
+    if (listening) stopCurrentCapture();
+    onTranscriptChange(language.sampleComplaint);
+    setMsg(copy.loadedSampleMsg(language));
+  }
+
+  function readAloud() {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      setMsg(copy.speechTtsUnavailable);
+      return;
+    }
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    const text = transcript.trim() || language.sampleComplaint;
+    if (!transcript.trim()) onTranscriptChange(language.sampleComplaint);
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = language.speechLocale;
+    u.onstart = () => setSpeaking(true);
+    u.onend = () => setSpeaking(false);
+    u.onerror = () => setSpeaking(false);
+    window.speechSynthesis.speak(u);
+  }
+
+  const ready =
+    transcript.trim().length >= 5 &&
+    Boolean(location) &&
+    !listening &&
+    !transcribing;
 
   return (
-    <section aria-labelledby="voice-h" className="space-y-5">
-      <div>
-        <h2 id="voice-h" className="text-[26px] font-extrabold leading-tight text-[#0A1F44]">Describe the issue</h2>
-        <p className="mt-1 text-[17px] text-[#1B2A4A]">Speak in {language.englishName}. We will do the rest.</p>
+    <section aria-labelledby="voice-h" className="ff-screen-in space-y-5">
+      <div id="voice-h">
+        <H1>{copy.describeTitle}</H1>
+        <Sub>{copy.describeSub(language)}</Sub>
       </div>
 
-      <Glass radius={28} pad={0}><div className="flex flex-col items-center gap-3.5 py-6">
-        <div aria-hidden="true" className="flex h-14 items-center justify-center gap-1">
+      <GlassCard
+        radius={36}
+        contentClassName="flex flex-col items-center gap-4 px-5 py-7"
+      >
+        <div
+          aria-hidden="true"
+          className="flex h-14 items-center justify-center gap-1"
+        >
           {Array.from({ length: 24 }, (_, i) => (
             <span
               key={i}
-              className="h-14 w-1.5 origin-center rounded-[3px] bg-[#05572C]"
-              style={listening ? { animation: `vgwave ${0.6 + (i % 5) * 0.12}s ease-in-out ${(i % 7) * 0.07}s infinite` } : { transform: "scaleY(.12)", background: "#0A1F44" }}
+              className="h-14 w-1.5 origin-center rounded-full bg-gradient-to-t from-[#2fc67a] to-[#c8f06a]"
+              style={
+                listening
+                  ? {
+                      animation: `vgwave ${0.6 + (i % 5) * 0.12}s ease-in-out ${(i % 7) * 0.07}s infinite`,
+                    }
+                  : { transform: "scaleY(.12)", opacity: 0.6 }
+              }
             />
           ))}
         </div>
-        <button
-          type="button"
+
+        <GlassActionOrb
+          sizeClass="w-[128px] h-[128px]"
           onClick={toggle}
-          aria-pressed={listening}
-          aria-label={listening ? "Stop recording" : "Start recording your complaint"}
-          className={`flex h-40 w-40 items-center justify-center rounded-full border-[6px] border-[#0A1F44] shadow-lg transition active:scale-95 ${
-            listening ? "animate-[vgpulse_1.2s_infinite] bg-[#05572C] text-white" : "glass-saffron text-[#0A1F44]"
-          }`}
+          ariaLabel={
+            transcribing
+              ? copy.micTranscribingAria
+              : listening
+                ? copy.micStopAria
+                : copy.micStartAria
+          }
+          style={{
+            boxShadow:
+              "0 14px 32px rgba(18, 24, 21, 0.28), 0 0 28px rgba(47, 198, 122, 0.45)",
+            animation: listening ? "vgglow 1.3s infinite" : undefined,
+          }}
         >
           {listening ? (
-            <svg aria-hidden="true" width="56" height="56" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+            <svg
+              aria-hidden="true"
+              width="40"
+              height="40"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+            >
+              <rect x="6" y="6" width="12" height="12" rx="3" />
+            </svg>
           ) : (
-            <svg aria-hidden="true" width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></svg>
+            <svg
+              aria-hidden="true"
+              width="48"
+              height="48"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <rect x="9" y="3" width="6" height="12" rx="3" />
+              <path d="M5 11a7 7 0 0014 0M12 18v3" />
+            </svg>
           )}
-        </button>
-        <p role="status" aria-live="polite" className="px-4 text-center text-[19px] font-bold text-[#0A1F44]">
-          {isSubmitting ? "Analysing your complaint…" : listening ? "Listening… tap to stop" : supported ? `Tap the microphone (${language.nativeName})` : "Type your complaint below"}
+        </GlassActionOrb>
+
+        <p
+          role="status"
+          aria-live="polite"
+          className="text-center text-[16px] font-semibold text-[#17181a]"
+        >
+          {isSubmitting
+            ? copy.analysingStatus
+            : transcribing
+              ? copy.transcribingStatus
+              : listening
+                ? recordingMode === "audio"
+                  ? copy.recordingAudioStatus
+                  : copy.listeningStatus
+                : copy.tapToSpeakStatus(language)}
         </p>
-      </div></Glass>
-      {msg && <p role="status" className="rounded-xl bg-amber-50 px-3 py-2 text-base font-semibold text-[#0A1F44]">{msg}</p>}
+
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <GlassChip
+            onClick={loadSample}
+            contentClassName="px-4 py-2 text-[13px] min-h-[40px] flex items-center text-[#17181a]"
+          >
+            {copy.loadSampleChip}
+          </GlassChip>
+          <GlassChip
+            active={speaking}
+            onClick={readAloud}
+            contentClassName="px-4 py-2 text-[13px] min-h-[40px] flex items-center text-[#17181a]"
+          >
+            {speaking ? copy.stopAudioChip : copy.readAloudChip}
+          </GlassChip>
+        </div>
+      </GlassCard>
+
+      {msg && <GlassNotice>{msg}</GlassNotice>}
 
       <div>
-        <label htmlFor="cmp" className="mb-1.5 block text-base font-bold text-[#0A1F44]">Your complaint (edit if needed)</label>
-        <textarea
-          id="cmp"
-          rows={4}
-          lang={language.iso639}
-          dir={language.dir ?? "ltr"}
-          value={transcript}
-          onChange={(e) => onTranscriptChange(e.target.value)}
-          className="w-full rounded-xl glass-btn p-3 text-[17px] leading-snug text-[#0A1F44]"
-        />
+        <label
+          htmlFor="cmp"
+          className="mb-2 block px-1 text-[13px] font-bold text-[#17181a]/80"
+        >
+          {copy.complaintLabel}
+        </label>
+        <LiquiGlass
+          radius={28}
+          profile="squircle"
+          frost={0.16}
+          refraction={44}
+          bezel={14}
+          style={GLASS_PILL_VARS}
+          contentClassName="p-4"
+        >
+          <textarea
+            id="cmp"
+            rows={4}
+            lang={language.iso639}
+            dir={language.dir ?? "ltr"}
+            value={transcript}
+            onChange={(e) => onTranscriptChange(e.target.value)}
+            placeholder={copy.complaintPlaceholder(language)}
+            className="w-full resize-none border-0 bg-transparent text-[16px] leading-snug text-[#17181a] outline-none"
+          />
+        </LiquiGlass>
       </div>
 
-      {apiError && <p role="alert" className="rounded-xl border-2 border-red-800 bg-red-50 px-3 py-2 text-base font-semibold text-red-900">{apiError}</p>}
+      {apiError && (
+        <GlassNotice tone="error" role="alert">
+          {apiError}
+        </GlassNotice>
+      )}
 
-      <Glass radius={16} pad={0}><button
-        type="button"
-        disabled={!ready || isSubmitting || listening}
+      <Cta
+        label={isSubmitting ? copy.pleaseWaitCta : copy.analyseCta}
+        hintPrefix={copy.slideHintPrefix}
+        disabled={!ready || isSubmitting}
         onClick={onSubmitComplaint}
-        className="min-h-[60px] w-full rounded-2xl bg-[#FF9933]/75 px-4 text-xl font-extrabold text-[#0A1F44] disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {isSubmitting ? "Please wait…" : "Analyse complaint"}
-      </button></Glass>
+      />
     </section>
   );
 }

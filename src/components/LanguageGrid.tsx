@@ -1,38 +1,73 @@
 "use client";
 
 import { SUPPORTED_LANGUAGES } from "@/lib/languages";
+import { getUiCopy } from "@/lib/i18n";
 import { LanguageOption } from "@/lib/types";
+import { GLASS_PILL_VARS, LiquiGlass } from "@/components/ui/glass";
+import { H1, Sub } from "@/components/ui/Controls";
 
-interface Props {
+const ACTIVE = {
+  "--lq-tint": "rgba(220, 247, 194, 0.88)",
+  "--lq-tint-deep": "rgba(182, 236, 148, 0.6)",
+  "--lq-rim-hi": "rgba(255, 255, 255, 0.98)",
+  "--lq-rim-lo": "rgba(47, 198, 122, 0.45)",
+  boxShadow: "0 8px 22px rgba(47, 198, 122, 0.2)",
+};
+
+export function LanguageGrid({
+  selectedLanguage,
+  onSelect,
+}: {
   selectedLanguage: LanguageOption;
-  onSelect: (language: LanguageOption) => void;
-}
+  onSelect: (l: LanguageOption) => void;
+}) {
+  const copy = getUiCopy(selectedLanguage.code);
 
-export function LanguageGrid({ selectedLanguage, onSelect }: Props) {
   return (
-    <section aria-labelledby="language-heading">
-      <h2 id="language-heading" className="text-[26px] font-extrabold leading-tight text-[#0A1F44]">
-        Choose your language
-      </h2>
-      <p className="mb-4 mt-1 text-[17px] text-[#1B2A4A]">भाषा चुनें · Tap to continue</p>
-      <div className="grid grid-cols-2 gap-2.5">
+    <section aria-labelledby="language-heading" className="ff-screen-in">
+      <div id="language-heading">
+        <H1>{copy.chooseLanguageTitle}</H1>
+        <Sub>{copy.chooseLanguageSub}</Sub>
+      </div>
+      <div className="mt-5 grid grid-cols-2 gap-2.5">
         {SUPPORTED_LANGUAGES.map((l) => {
           const on = l.code === selectedLanguage.code;
           return (
-            <button
+            <LiquiGlass
               key={l.code}
-              type="button"
-              lang={l.iso639}
-              dir={l.dir ?? "ltr"}
-              aria-pressed={on}
+              radius={24}
+              profile="squircle"
+              frost={0.16}
+              refraction={52}
+              bezel={14}
+              specular={0.97}
+              dispersion={0.07}
               onClick={() => onSelect(l)}
-              className={`flex min-h-[84px] flex-col items-start justify-center gap-0.5 rounded-2xl px-3.5 py-2.5 text-left transition active:scale-[0.97] ${
-                on ? "border-2 border-[#0A1F44] bg-[#0A1F44] text-white shadow-lg" : "glass-btn text-[#0A1F44]"
-              }`}
+              onKeyDown={(e: React.KeyboardEvent<HTMLElement>) => {
+                if (e.key === "Enter") onSelect(l);
+                if (e.key === " ") {
+                  e.preventDefault();
+                  onSelect(l);
+                }
+              }}
+              role="button"
+              tabIndex={0}
+              aria-pressed={on}
+              lang={l.iso639}
+              style={on ? ACTIVE : GLASS_PILL_VARS}
+              className="cursor-pointer select-none transition-transform active:scale-[0.97]"
+              contentClassName="flex min-h-[84px] flex-col justify-center gap-0.5 px-4 py-3 text-left"
             >
-              <span className="text-[22px] font-bold leading-snug">{l.nativeName}</span>
-              <span className="text-[15px]">{l.englishName}</span>
-            </button>
+              <span
+                dir={l.dir ?? "ltr"}
+                className="text-[20px] font-bold leading-snug text-[#17181a]"
+              >
+                {l.nativeName}
+              </span>
+              <span className="text-[13px] font-medium text-[#17181a]/70">
+                {l.englishName}
+              </span>
+            </LiquiGlass>
           );
         })}
       </div>
