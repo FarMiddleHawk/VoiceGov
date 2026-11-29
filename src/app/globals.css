@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+}
+
+/* Visually hidden utility keeping content accessible to screen readers */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.skip-link:focus-visible {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 50;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  background-color: #0f2942;
+  color: #ffffff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* High-contrast keyboard focus ring across all interactive elements */
+:where(a:any-link, button, input, select, textarea, [tabindex="-1"]):focus-visible {
+  outline: 3px solid #0b57d0;
+  outline-offset: 2px;
+}
+
+/* Ensure coarse pointer targets meet >=48px mobile usability guidance */
+@media (pointer: coarse) {
+  button,
+  select,
+  input[type="text"] {
+    min-height: 48px;
+  }
+}
+
+/* Respect Reduced Motion preference for voice listening pulse */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
+  }
+}
+
+/* Windows Forced Colors Mode (High Contrast) support */
+@media (forced-colors: active) {
+  [aria-pressed="true"],
+  [aria-current="step"] {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+/* Clean Official Receipt Print Layout */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-card {
+    border: 2px solid #000000 !important;
+    box-shadow: none !important;
+  }
+}
+
+@keyframes vgwave { 0%, 100% { transform: scaleY(.25); } 50% { transform: scaleY(1); } }
+@keyframes vgpulse { 0% { box-shadow: 0 0 0 0 rgba(255,153,51,.7); } 100% { box-shadow: 0 0 0 28px rgba(255,153,51,0); } }
+:where(a:any-link, button, input, select, textarea, [tabindex="-1"]):focus-visible { outline: 3px solid #0A1F44; box-shadow: 0 0 0 6px #FF9933; }
+
+/* Calm, light liquid glass */
+body {
+  background:
+    radial-gradient(60% 40% at 12% 8%, #FFC98F 0%, transparent 70%),
+    radial-gradient(55% 40% at 92% 28%, #9ED2FF 0%, transparent 70%),
+    radial-gradient(60% 45% at 25% 96%, #A8E8C6 0%, transparent 70%),
+    #F6F9FE;
+  background-attachment: fixed;
+}
+.glass, .glass-btn {
+  background: linear-gradient(135deg, rgba(255,255,255,.72), rgba(255,255,255,.42));
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255,255,255,.9);
+  box-shadow: inset 0 1.5px 0 rgba(255,255,255,.95), inset 0 -1px 0 rgba(255,255,255,.4), 0 10px 30px rgba(10,31,68,.12);
+}
+.glass-btn { background: linear-gradient(135deg, rgba(255,255,255,.85), rgba(255,255,255,.55)); box-shadow: inset 0 1.5px 0 #fff, 0 6px 18px rgba(10,31,68,.14); }
+.glass-green { background: linear-gradient(135deg, rgba(225,247,236,.85), rgba(255,255,255,.5)); border-color: rgba(5,87,44,.45); }
+.glass-saffron { background: linear-gradient(180deg, #FFCB8E, #FF9933); box-shadow: inset 0 1.5px 0 rgba(255,255,255,.7), 0 10px 24px rgba(255,153,51,.4); }
