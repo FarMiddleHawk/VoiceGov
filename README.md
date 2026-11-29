@@ -24,7 +24,7 @@ Mobile-first, voice-first civic grievance intake web application for India built
    ```bash
    cp .env.example .env.local
    ```
-   Edit `.env.local` and set `GEMINI_API_KEY`, `GOOGLE_MAPS_SERVER_KEY` (Geocoding) and optionally `GOOGLE_MAPS_SERVER_KEY`. Never prefix it with `NEXT_PUBLIC_`.
+   Edit `.env.local` and set `GEMINI_API_KEY` (and optional fallback keys `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3`, or comma-separated `GEMINI_API_KEYS` for automatic quota rotation) and optionally `GOOGLE_MAPS_SERVER_KEY`. Never prefix them with `NEXT_PUBLIC_`.
 
 3. Run the development server:
    ```bash

@@ -4,10 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import { getUiCopy } from "@/lib/i18n";
 import { LanguageOption, LocationInfo } from "@/lib/types";
 import {
+  blobToBase64,
+  getSpeechRecognitionCtor,
+  isSubmitVoiceCommand,
+  speakText,
+  stopSpeaking,
+  transcribeBlobViaApi,
+} from "@/lib/voice-capture";
+import {
   GlassActionOrb,
   GlassCard,
   GlassChip,
   GLASS_PILL_VARS,
+  LimeBadge,
   LiquiGlass,
 } from "@/components/ui/glass";
 import { Cta, GlassNotice, H1, Sub } from "@/components/ui/Controls";
@@ -21,19 +30,8 @@ interface Props {
   onSubmitComplaint: () => Promise<void>;
   isSubmitting: boolean;
   apiError: string | null;
-}
-
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = String(reader.result || "");
-      const idx = result.indexOf(",");
-      resolve(idx >= 0 ? result.slice(idx + 1) : result);
-    };
-    reader.onerror = () => reject(new Error("Failed to read recorded audio."));
-    reader.readAsDataURL(blob);
-  });
+  voiceAuto: boolean;
+  onToggleVoiceAuto: () => void;
 }
 
 export function VoiceIntake({
@@ -44,6 +42,8 @@ export function VoiceIntake({
   onSubmitComplaint,
   isSubmitting,
   apiError,
+  voiceAuto,
+  onToggleVoiceAuto,
 }: Props) {
   const copy = getUiCopy(language.code);
   const copyRef = useRef(copy);
@@ -55,12 +55,14 @@ export function VoiceIntake({
   const chunksRef = useRef<BlobPart[]>([]);
   const baseRef = useRef("");
   const transcriptRef = useRef(transcript);
+  const editModeRef = useRef(false);
 
   const [listening, setListening] = useState(false);
   const [recordingMode, setRecordingMode] = useState<"speech" | "audio" | null>(
     null
   );
-  const [transcribing, setTranscribing] = useState(false);
+  const [voiceEditMode, setVoiceEditMode] = useState(false);
+  const [busyVoice, setBusyVoice] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [msg, setMsg] = useState("");
   const [preferAudioFallback, setPreferAudioFallback] = useState(false);
@@ -70,17 +72,84 @@ export function VoiceIntake({
   }, [transcript]);
 
   useEffect(() => {
+    editModeRef.current = voiceEditMode;
+  }, [voiceEditMode]);
+
+  useEffect(() => {
+    if (voiceAuto && !transcript) {
+      speakText(copyRef.current.describeSub(language), language.speechLocale, {
+        onStart: () => setSpeaking(true),
+        onEnd: () => setSpeaking(false),
+      });
+    }
     return () => {
       rec.current?.abort?.();
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         recorderRef.current.stop();
       }
       streamRef.current?.getTracks().forEach((t) => t.stop());
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
+      stopSpeaking();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function applyVoiceEdit(payload: {
+    editInstruction?: string;
+    audioBlob?: Blob;
+  }) {
+    const c = copyRef.current;
+    const prev = transcriptRef.current.trim();
+    if (!prev) return;
+
+    setBusyVoice(true);
+    setMsg(c.applyingVoiceEditStatus);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
+
+    try {
+      const body: Record<string, unknown> = {
+        mode: "edit-transcript",
+        previousTranscript: prev,
+        language,
+      };
+      if (payload.editInstruction) {
+        body.editInstruction = payload.editInstruction;
+      } else if (payload.audioBlob) {
+        body.audioBase64 = await blobToBase64(payload.audioBlob);
+        body.audioMimeType = payload.audioBlob.type || "audio/webm";
+      }
+
+      const res = await fetch("/api/process-voice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify(body),
+      });
+      const data = (await res.json()) as { transcript?: string; error?: string };
+      if (!res.ok || !data.transcript) {
+        throw new Error(data.error || c.voiceStoppedMsg);
+      }
+
+      onTranscriptChange(data.transcript);
+      setVoiceEditMode(false);
+      setMsg(c.voiceEditAppliedMsg);
+      if (voiceAuto) {
+        speakText(data.transcript, language.speechLocale, {
+          onStart: () => setSpeaking(true),
+          onEnd: () => setSpeaking(false),
+        });
+      }
+    } catch (err) {
+      setMsg(
+        err instanceof Error && err.name !== "AbortError"
+          ? err.message
+          : c.voiceStoppedMsg
+      );
+    } finally {
+      window.clearTimeout(timer);
+      setBusyVoice(false);
+    }
+  }
 
   async function startAudioFallback(reasonMessage?: string) {
     const c = copyRef.current;
@@ -96,6 +165,7 @@ export function VoiceIntake({
     }
 
     try {
+      stopSpeaking();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
@@ -130,44 +200,37 @@ export function VoiceIntake({
           return;
         }
 
-        setTranscribing(true);
+        if (editModeRef.current && transcriptRef.current.trim()) {
+          await applyVoiceEdit({ audioBlob: blob });
+          return;
+        }
+
+        setBusyVoice(true);
         setMsg(cInner.transcribingAudioMsg(language));
-        const controller = new AbortController();
-        const timeoutId = window.setTimeout(() => controller.abort(), 20000);
         try {
-          const audioBase64 = await blobToBase64(blob);
-          const res = await fetch("/api/process-voice", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
-            body: JSON.stringify({
-              mode: "transcribe",
-              audioBase64,
-              audioMimeType: blob.type || "audio/webm",
-              language,
-            }),
-          });
-          const data = (await res.json()) as {
-            transcript?: string;
-            error?: string;
-          };
-          if (!res.ok || !data.transcript) {
-            throw new Error(data.error || cInner.voiceStoppedMsg);
+          const text = await transcribeBlobViaApi(blob, language);
+          if (transcriptRef.current.trim() && isSubmitVoiceCommand(text)) {
+            await onSubmitComplaint();
+            return;
           }
           const prefix = transcriptRef.current.trim();
-          onTranscriptChange(
-            prefix ? `${prefix} ${data.transcript}` : data.transcript
-          );
+          const updated = prefix ? `${prefix} ${text}` : text;
+          onTranscriptChange(updated);
           setMsg(cInner.transcribedDoneMsg);
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") {
-            setMsg(cInner.voiceStoppedMsg);
-          } else {
-            setMsg(err instanceof Error ? err.message : cInner.voiceStoppedMsg);
+          if (voiceAuto) {
+            speakText(updated, language.speechLocale, {
+              onStart: () => setSpeaking(true),
+              onEnd: () => setSpeaking(false),
+            });
           }
+        } catch (err) {
+          setMsg(
+            err instanceof Error && err.name !== "AbortError"
+              ? err.message
+              : cInner.voiceStoppedMsg
+          );
         } finally {
-          window.clearTimeout(timeoutId);
-          setTranscribing(false);
+          setBusyVoice(false);
         }
       };
 
@@ -195,16 +258,18 @@ export function VoiceIntake({
     setRecordingMode(null);
   }
 
-  function toggle() {
-    if (transcribing) return;
+  function startCapture(forEdit = false) {
+    if (busyVoice) return;
     if (listening) {
       stopCurrentCapture();
       return;
     }
 
-    const w = window as any;
-    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    stopSpeaking();
+    setVoiceEditMode(forEdit);
+    editModeRef.current = forEdit;
 
+    const Ctor = getSpeechRecognitionCtor();
     if (!Ctor || preferAudioFallback) {
       void startAudioFallback();
       return;
@@ -212,16 +277,21 @@ export function VoiceIntake({
 
     const r = new Ctor();
     r.lang = language.speechLocale;
-    r.interimResults = true;
-    r.continuous = true;
+    r.interimResults = !forEdit;
+    r.continuous = !forEdit;
     baseRef.current = transcript ? `${transcript.trim()} ` : "";
 
     let switchedToAudio = false;
+    let capturedEditSpeech = "";
 
     r.onresult = (e: any) => {
       let t = "";
       for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
-      onTranscriptChange(baseRef.current + t);
+      if (forEdit) {
+        capturedEditSpeech = t.trim();
+      } else {
+        onTranscriptChange(baseRef.current + t);
+      }
     };
 
     r.onerror = (e: any) => {
@@ -250,9 +320,16 @@ export function VoiceIntake({
     };
 
     r.onend = () => {
-      if (!switchedToAudio) {
-        setListening(false);
-        setRecordingMode(null);
+      if (switchedToAudio) return;
+      setListening(false);
+      setRecordingMode(null);
+      if (forEdit && capturedEditSpeech) {
+        if (isSubmitVoiceCommand(capturedEditSpeech)) {
+          setVoiceEditMode(false);
+          void onSubmitComplaint();
+        } else {
+          void applyVoiceEdit({ editInstruction: capturedEditSpeech });
+        }
       }
     };
 
@@ -269,42 +346,52 @@ export function VoiceIntake({
 
   function loadSample() {
     if (listening) stopCurrentCapture();
+    setVoiceEditMode(false);
     onTranscriptChange(language.sampleComplaint);
     setMsg(copy.loadedSampleMsg(language));
+    if (voiceAuto) {
+      speakText(language.sampleComplaint, language.speechLocale, {
+        onStart: () => setSpeaking(true),
+        onEnd: () => setSpeaking(false),
+      });
+    }
   }
 
   function readAloud() {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      setMsg(copy.speechTtsUnavailable);
-      return;
-    }
     if (speaking) {
-      window.speechSynthesis.cancel();
+      stopSpeaking();
       setSpeaking(false);
       return;
     }
     const text = transcript.trim() || language.sampleComplaint;
     if (!transcript.trim()) onTranscriptChange(language.sampleComplaint);
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = language.speechLocale;
-    u.onstart = () => setSpeaking(true);
-    u.onend = () => setSpeaking(false);
-    u.onerror = () => setSpeaking(false);
-    window.speechSynthesis.speak(u);
+    const ok = speakText(text, language.speechLocale, {
+      onStart: () => setSpeaking(true),
+      onEnd: () => setSpeaking(false),
+    });
+    if (!ok) setMsg(copy.speechTtsUnavailable);
   }
 
   const ready =
     transcript.trim().length >= 5 &&
     Boolean(location) &&
     !listening &&
-    !transcribing;
+    !busyVoice;
 
   return (
     <section aria-labelledby="voice-h" className="ff-screen-in space-y-5">
-      <div id="voice-h">
-        <H1>{copy.describeTitle}</H1>
-        <Sub>{copy.describeSub(language)}</Sub>
+      <div id="voice-h" className="flex items-start justify-between gap-3">
+        <div>
+          <H1>{copy.describeTitle}</H1>
+          <Sub>{copy.describeSub(language)}</Sub>
+        </div>
+        <GlassChip
+          active={voiceAuto}
+          onClick={onToggleVoiceAuto}
+          contentClassName="px-3 py-1.5 text-[12px] min-h-[36px] flex items-center whitespace-nowrap"
+        >
+          {voiceAuto ? copy.voiceAutoOnChip : copy.voiceAutoOffChip}
+        </GlassChip>
       </div>
 
       <GlassCard
@@ -332,9 +419,9 @@ export function VoiceIntake({
 
         <GlassActionOrb
           sizeClass="w-[128px] h-[128px]"
-          onClick={toggle}
+          onClick={() => startCapture(voiceEditMode)}
           ariaLabel={
-            transcribing
+            busyVoice
               ? copy.micTranscribingAria
               : listening
                 ? copy.micStopAria
@@ -381,16 +468,36 @@ export function VoiceIntake({
         >
           {isSubmitting
             ? copy.analysingStatus
-            : transcribing
-              ? copy.transcribingStatus
+            : busyVoice
+              ? voiceEditMode
+                ? copy.applyingVoiceEditStatus
+                : copy.transcribingStatus
               : listening
                 ? recordingMode === "audio"
                   ? copy.recordingAudioStatus
                   : copy.listeningStatus
-                : copy.tapToSpeakStatus(language)}
+                : voiceEditMode
+                  ? copy.complaintEditModeBanner
+                  : copy.tapToSpeakStatus(language)}
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-2">
+          {transcript.trim().length > 0 && (
+            <GlassChip
+              active={voiceEditMode}
+              onClick={() => {
+                if (voiceEditMode) {
+                  if (listening) stopCurrentCapture();
+                  setVoiceEditMode(false);
+                } else {
+                  startCapture(true);
+                }
+              }}
+              contentClassName="px-4 py-2 text-[13px] min-h-[40px] flex items-center text-[#17181a]"
+            >
+              {voiceEditMode ? copy.cancelEditChip : copy.editByVoiceChip}
+            </GlassChip>
+          )}
           <GlassChip
             onClick={loadSample}
             contentClassName="px-4 py-2 text-[13px] min-h-[40px] flex items-center text-[#17181a]"
@@ -410,12 +517,12 @@ export function VoiceIntake({
       {msg && <GlassNotice>{msg}</GlassNotice>}
 
       <div>
-        <label
-          htmlFor="cmp"
-          className="mb-2 block px-1 text-[13px] font-bold text-[#17181a]/80"
-        >
-          {copy.complaintLabel}
-        </label>
+        <div className="mb-2 flex items-center justify-between px-1">
+          <span className="text-[13px] font-bold text-[#17181a]/80">
+            {copy.complaintLabel}
+          </span>
+          {transcript.trim() && <LimeBadge>{language.nativeName}</LimeBadge>}
+        </div>
         <LiquiGlass
           radius={28}
           profile="squircle"
@@ -425,16 +532,18 @@ export function VoiceIntake({
           style={GLASS_PILL_VARS}
           contentClassName="p-4"
         >
-          <textarea
-            id="cmp"
-            rows={4}
+          <p
+            aria-live="polite"
             lang={language.iso639}
             dir={language.dir ?? "ltr"}
-            value={transcript}
-            onChange={(e) => onTranscriptChange(e.target.value)}
-            placeholder={copy.complaintPlaceholder(language)}
-            className="w-full resize-none border-0 bg-transparent text-[16px] leading-snug text-[#17181a] outline-none"
-          />
+            className={`min-h-[88px] text-[16px] leading-relaxed ${
+              transcript.trim()
+                ? "font-medium text-[#17181a]"
+                : "font-medium text-[#17181a]/50"
+            }`}
+          >
+            {transcript.trim() || copy.complaintVoiceEmpty}
+          </p>
         </LiquiGlass>
       </div>
 
@@ -446,7 +555,6 @@ export function VoiceIntake({
 
       <Cta
         label={isSubmitting ? copy.pleaseWaitCta : copy.analyseCta}
-        hintPrefix={copy.slideHintPrefix}
         disabled={!ready || isSubmitting}
         onClick={onSubmitComplaint}
       />

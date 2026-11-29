@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSecret } from "@/lib/server-env";
+import { getGeminiApiKeys } from "@/lib/server-env";
 import { LanguageOption, LocationInfo, ProcessedGrievance } from "@/lib/types";
 
 const PRIMARY_MODEL = "gemini-3.8-flash";
@@ -8,27 +8,12 @@ const FALLBACK_MODEL = "gemini-3.5-flash-lite";
 const PRIMARY_TIMEOUT_MS = 5500;
 const FALLBACK_TIMEOUT_MS = 12000;
 
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error(`${label} timed out after ${ms}ms`));
-    }, ms);
-    promise.then(
-      (val) => {
-        clearTimeout(timer);
-        resolve(val);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      }
-    );
-  });
-}
-
 interface ProcessVoiceRequestBody {
-  mode?: "analyze" | "transcribe";
+  mode?: "analyze" | "transcribe" | "edit-transcript" | "edit-grievance";
   transcript?: string;
+  previousTranscript?: string;
+  editInstruction?: string;
+  currentGrievance?: ProcessedGrievance;
   audioBase64?: string;
   audioMimeType?: string;
   language?: LanguageOption;
@@ -91,7 +76,30 @@ const RESPONSE_SCHEMA = {
   ],
 };
 
-function buildPrompt(
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function isModelOverloadError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /503|timed out|high demand|overloaded|unavailable/i.test(msg);
+}
+
+function buildAnalyzePrompt(
   transcript: string,
   language: LanguageOption,
   location: LocationInfo
@@ -119,33 +127,62 @@ function buildPrompt(
   ].join("\n");
 }
 
-async function generateWithModel(
-  ai: GoogleGenAI,
-  model: string,
-  prompt: string,
-  timeoutMs: number
-): Promise<Omit<ProcessedGrievance, "modelUsed">> {
-  const response = await withTimeout(
-    ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        temperature: 0.2,
-        responseMimeType: "application/json",
-        responseSchema: RESPONSE_SCHEMA,
-      },
-    }),
-    timeoutMs,
-    model
-  );
+function buildEditGrievancePrompt(
+  current: ProcessedGrievance,
+  language: LanguageOption,
+  location: LocationInfo,
+  editInstruction?: string
+): string {
+  return [
+    "You are VoiceGov, a hands-free voice-first Indian civic grievance assistant.",
+    "The citizen is reviewing their structured grievance and spoke an edit/correction.",
+    "Apply ONLY what the citizen asked to change while keeping all unchanged fields intact and routing strictly to the local/state municipal authority (never Central Govt).",
+    "",
+    `Local Authority: ${location.authority} (${location.authorityLevel})`,
+    `City/State: ${location.city}, ${location.state}`,
+    `Preferred Language: ${language.englishName} (${language.nativeName}, code: ${language.code})`,
+    "",
+    `Current Structured Grievance JSON:\n${JSON.stringify({
+      category: current.category,
+      department: current.department,
+      ward: current.ward,
+      summary: current.summary,
+      confirmationPromptInUserLanguage: current.confirmationPromptInUserLanguage,
+      categoryInUserLanguage: current.categoryInUserLanguage,
+      departmentInUserLanguage: current.departmentInUserLanguage,
+      summaryInUserLanguage: current.summaryInUserLanguage,
+    })}`,
+    "",
+    editInstruction
+      ? `Citizen's Spoken Edit Instruction:\n"""${editInstruction}"""`
+      : "Listen to the citizen's attached audio edit instruction and update the grievance JSON accordingly.",
+  ].join("\n");
+}
 
-  const rawText = response.text?.trim();
-  if (!rawText) {
+function buildEditTranscriptPrompt(
+  previousTranscript: string,
+  language: LanguageOption,
+  editInstruction?: string
+): string {
+  return [
+    `You are editing a citizen's civic complaint written in ${language.englishName} (${language.nativeName}).`,
+    "Apply the citizen's spoken edit instruction to the existing complaint (modify, add, correct, or replace as requested).",
+    `Return ONLY the complete updated complaint text in ${language.englishName} (${language.nativeName}) using its authentic script, with no quotes or commentary.`,
+    "",
+    `Existing Complaint:\n"""${previousTranscript}"""`,
+    "",
+    editInstruction
+      ? `Spoken Edit Instruction:\n"""${editInstruction}"""`
+      : "Listen to the attached audio edit instruction and return the updated complaint text.",
+  ].join("\n");
+}
+
+function parseGrievanceResponse(rawText: string, model: string): Omit<ProcessedGrievance, "modelUsed"> {
+  const cleaned = rawText.trim();
+  if (!cleaned) {
     throw new Error(`Empty response returned by ${model}`);
   }
-
-  const parsed = JSON.parse(rawText) as Partial<Omit<ProcessedGrievance, "modelUsed">>;
-
+  const parsed = JSON.parse(cleaned) as Partial<Omit<ProcessedGrievance, "modelUsed">>;
   if (
     !parsed.category ||
     !parsed.department ||
@@ -155,69 +192,65 @@ async function generateWithModel(
   ) {
     throw new Error(`Incomplete structured JSON from ${model}`);
   }
-
   return {
     category: parsed.category.trim(),
     department: parsed.department.trim(),
     ward: parsed.ward.trim(),
     summary: parsed.summary.trim(),
-    confirmationPromptInUserLanguage:
-      parsed.confirmationPromptInUserLanguage.trim(),
+    confirmationPromptInUserLanguage: parsed.confirmationPromptInUserLanguage.trim(),
     categoryInUserLanguage: parsed.categoryInUserLanguage?.trim() || parsed.category.trim(),
     departmentInUserLanguage: parsed.departmentInUserLanguage?.trim() || parsed.department.trim(),
     summaryInUserLanguage: parsed.summaryInUserLanguage?.trim() || parsed.summary.trim(),
   };
 }
 
-async function transcribeAudioWithModel(
-  ai: GoogleGenAI,
-  model: string,
-  audioBase64: string,
-  audioMimeType: string,
-  language: LanguageOption,
-  timeoutMs: number
-): Promise<string> {
-  const response = await withTimeout(
-    ai.models.generateContent({
-      model,
-      contents: [
-        {
-          role: "user",
-          parts: [
-            {
-              inlineData: {
-                mimeType: audioMimeType,
-                data: audioBase64,
-              },
-            },
-            {
-              text: `Transcribe this spoken civic grievance accurately in ${language.englishName} (${language.nativeName}) using its authentic script. Return ONLY the verbatim transcript text with no commentary or quotes.`,
-            },
-          ],
-        },
-      ],
-      config: {
-        temperature: 0.2,
-      },
-    }),
-    timeoutMs,
-    model
-  );
+/**
+ * Rotates across all configured API keys and primary/fallback models so quota-exhausted
+ * keys automatically fail over to backup keys.
+ */
+async function executeWithKeyAndModelFallback<T>(params: {
+  apiKeys: string[];
+  modelsOrder: Array<{ model: string; timeoutMs: number }>;
+  run: (ai: GoogleGenAI, model: string, timeoutMs: number) => Promise<T>;
+}): Promise<{ data: T; modelUsed: string; keyIndex: number }> {
+  let primaryGloballyOverloaded = false;
+  let lastError: unknown = null;
 
-  const text = response.text?.trim() ?? "";
-  if (!text) {
-    throw new Error(`Empty transcription returned by ${model}`);
+  for (let i = 0; i < params.apiKeys.length; i += 1) {
+    const ai = new GoogleGenAI({ apiKey: params.apiKeys[i] });
+
+    for (const entry of params.modelsOrder) {
+      if (primaryGloballyOverloaded && entry.model === PRIMARY_MODEL && params.modelsOrder.length > 1) {
+        continue;
+      }
+      try {
+        const data = await params.run(ai, entry.model, entry.timeoutMs);
+        return { data, modelUsed: entry.model, keyIndex: i };
+      } catch (err) {
+        lastError = err;
+        console.warn(
+          `[VoiceGov] Key #${i + 1} model ${entry.model} failed:`,
+          err instanceof Error ? err.message : err
+        );
+        if (entry.model === PRIMARY_MODEL && isModelOverloadError(err)) {
+          primaryGloballyOverloaded = true;
+        }
+      }
+    }
   }
-  return text;
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("All configured Gemini API keys and models failed.");
 }
 
 export async function POST(request: NextRequest) {
-  const apiKey = getServerSecret("GEMINI_API_KEY");
-  if (!apiKey) {
+  const apiKeys = getGeminiApiKeys();
+  if (apiKeys.length === 0) {
     return NextResponse.json(
       {
         error:
-          "Server configuration error: GEMINI_API_KEY is missing. Set it in .env.local or environment variables.",
+          "Server configuration error: GEMINI_API_KEY is missing. Set GEMINI_API_KEY (and optional GEMINI_API_KEY_2, GEMINI_API_KEY_3) in .env.local or Render Environment Variables.",
       },
       { status: 500 }
     );
@@ -227,89 +260,122 @@ export async function POST(request: NextRequest) {
   try {
     body = (await request.json()) as ProcessVoiceRequestBody;
   } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON request body." },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
   }
 
   const language = body.language;
   if (!language?.code || !language?.englishName || !language?.nativeName) {
-    return NextResponse.json(
-      { error: "Valid language selection is required." },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: "Valid language selection is required." }, { status: 400 });
   }
 
-  const ai = new GoogleGenAI({ apiKey });
-
+  // 1. Audio transcription mode (fast model first)
   if (body.mode === "transcribe") {
     const audioBase64 = body.audioBase64?.trim() ?? "";
     const audioMimeType = body.audioMimeType?.trim() || "audio/webm";
     if (!audioBase64) {
+      return NextResponse.json({ error: "Audio data is required for transcription." }, { status: 400 });
+    }
+
+    try {
+      const { data, modelUsed } = await executeWithKeyAndModelFallback({
+        apiKeys,
+        modelsOrder: [
+          { model: FALLBACK_MODEL, timeoutMs: FALLBACK_TIMEOUT_MS },
+          { model: PRIMARY_MODEL, timeoutMs: PRIMARY_TIMEOUT_MS },
+        ],
+        run: async (ai, model, timeoutMs) => {
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model,
+              contents: [
+                {
+                  role: "user",
+                  parts: [
+                    { inlineData: { mimeType: audioMimeType, data: audioBase64 } },
+                    {
+                      text: `Transcribe this spoken civic grievance accurately in ${language.englishName} (${language.nativeName}) using its authentic script. Return ONLY the verbatim transcript text with no commentary or quotes.`,
+                    },
+                  ],
+                },
+              ],
+              config: { temperature: 0.2 },
+            }),
+            timeoutMs,
+            model
+          );
+          const text = response.text?.trim() ?? "";
+          if (!text) throw new Error(`Empty transcription returned by ${model}`);
+          return text;
+        },
+      });
+      return NextResponse.json({ transcript: data, modelUsed });
+    } catch {
       return NextResponse.json(
-        { error: "Audio data is required for transcription." },
+        { error: "Could not transcribe audio right now. Please try speaking again or load a sample." },
+        { status: 502 }
+      );
+    }
+  }
+
+  // 2. Voice-only transcript edit mode
+  if (body.mode === "edit-transcript") {
+    const previousTranscript = body.previousTranscript?.trim() ?? "";
+    const editInstruction = body.editInstruction?.trim() ?? "";
+    const audioBase64 = body.audioBase64?.trim() ?? "";
+    const audioMimeType = body.audioMimeType?.trim() || "audio/webm";
+
+    if (!previousTranscript || (!editInstruction && !audioBase64)) {
+      return NextResponse.json(
+        { error: "Existing complaint and spoken edit instruction are required." },
         { status: 400 }
       );
     }
 
     try {
-      const transcriptText = await transcribeAudioWithModel(
-        ai,
-        FALLBACK_MODEL,
-        audioBase64,
-        audioMimeType,
-        language,
-        FALLBACK_TIMEOUT_MS
-      );
-      return NextResponse.json({
-        transcript: transcriptText,
-        modelUsed: FALLBACK_MODEL,
+      const prompt = buildEditTranscriptPrompt(previousTranscript, language, editInstruction || undefined);
+      const { data, modelUsed } = await executeWithKeyAndModelFallback({
+        apiKeys,
+        modelsOrder: [
+          { model: FALLBACK_MODEL, timeoutMs: FALLBACK_TIMEOUT_MS },
+          { model: PRIMARY_MODEL, timeoutMs: PRIMARY_TIMEOUT_MS },
+        ],
+        run: async (ai, model, timeoutMs) => {
+          const contents = audioBase64
+            ? [
+                {
+                  role: "user" as const,
+                  parts: [
+                    { inlineData: { mimeType: audioMimeType, data: audioBase64 } },
+                    { text: prompt },
+                  ],
+                },
+              ]
+            : prompt;
+
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model,
+              contents,
+              config: { temperature: 0.2 },
+            }),
+            timeoutMs,
+            model
+          );
+          const updated = response.text?.trim() ?? "";
+          if (!updated) throw new Error(`Empty edit returned by ${model}`);
+          return updated;
+        },
       });
-    } catch (fastErr) {
-      console.warn(
-        `[VoiceGov] Fast audio transcription ${FALLBACK_MODEL} failed, trying ${PRIMARY_MODEL}:`,
-        fastErr
+      return NextResponse.json({ transcript: data, modelUsed });
+    } catch {
+      return NextResponse.json(
+        { error: "Could not apply voice edit right now. Please speak your correction again." },
+        { status: 502 }
       );
-      try {
-        const primaryText = await transcribeAudioWithModel(
-          ai,
-          PRIMARY_MODEL,
-          audioBase64,
-          audioMimeType,
-          language,
-          PRIMARY_TIMEOUT_MS
-        );
-        return NextResponse.json({
-          transcript: primaryText,
-          modelUsed: PRIMARY_MODEL,
-        });
-      } catch (primaryErr) {
-        console.error(
-          `[VoiceGov] Audio transcription ${PRIMARY_MODEL} also failed:`,
-          primaryErr
-        );
-        return NextResponse.json(
-          {
-            error:
-              "Could not transcribe audio right now. Please type your complaint or load a sample below.",
-          },
-          { status: 502 }
-        );
-      }
     }
   }
 
-  const transcript = body.transcript?.trim() ?? "";
   const location = body.location;
-
-  if (transcript.length < 5) {
-    return NextResponse.json(
-      { error: "Please provide a spoken or typed complaint (at least 5 characters)." },
-      { status: 400 }
-    );
-  }
-
   if (!location?.city || !location?.ward || !location?.authority) {
     return NextResponse.json(
       { error: "Valid city, ward, and local municipal authority are required." },
@@ -317,36 +383,118 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const prompt = buildPrompt(transcript, language, location);
+  // 3. Voice-only grievance edit mode (from confirmation Steps 1-3)
+  if (body.mode === "edit-grievance") {
+    const currentGrievance = body.currentGrievance;
+    const editInstruction = body.editInstruction?.trim() ?? "";
+    const audioBase64 = body.audioBase64?.trim() ?? "";
+    const audioMimeType = body.audioMimeType?.trim() || "audio/webm";
 
-  try {
-    const result = await generateWithModel(ai, PRIMARY_MODEL, prompt, PRIMARY_TIMEOUT_MS);
-    return NextResponse.json({
-      grievance: { ...result, modelUsed: PRIMARY_MODEL },
-    });
-  } catch (primaryError) {
-    console.warn(
-      `[VoiceGov] Primary model ${PRIMARY_MODEL} failed, falling back to ${FALLBACK_MODEL}:`,
-      primaryError
-    );
+    if (!currentGrievance || (!editInstruction && !audioBase64)) {
+      return NextResponse.json(
+        { error: "Current grievance and spoken edit instruction are required." },
+        { status: 400 }
+      );
+    }
 
     try {
-      const fallbackResult = await generateWithModel(ai, FALLBACK_MODEL, prompt, FALLBACK_TIMEOUT_MS);
-      return NextResponse.json({
-        grievance: { ...fallbackResult, modelUsed: FALLBACK_MODEL },
-      });
-    } catch (fallbackError) {
-      console.error(
-        `[VoiceGov] Fallback model ${FALLBACK_MODEL} also failed:`,
-        fallbackError
+      const prompt = buildEditGrievancePrompt(
+        currentGrievance,
+        language,
+        location,
+        editInstruction || undefined
       );
-      return NextResponse.json(
-        {
-          error:
-            "Unable to process the grievance with Gemini right now. Please verify GEMINI_API_KEY and try again.",
+      const { data, modelUsed } = await executeWithKeyAndModelFallback({
+        apiKeys,
+        modelsOrder: [
+          { model: PRIMARY_MODEL, timeoutMs: PRIMARY_TIMEOUT_MS },
+          { model: FALLBACK_MODEL, timeoutMs: FALLBACK_TIMEOUT_MS },
+        ],
+        run: async (ai, model, timeoutMs) => {
+          const contents = audioBase64
+            ? [
+                {
+                  role: "user" as const,
+                  parts: [
+                    { inlineData: { mimeType: audioMimeType, data: audioBase64 } },
+                    { text: prompt },
+                  ],
+                },
+              ]
+            : prompt;
+
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model,
+              contents,
+              config: {
+                temperature: 0.2,
+                responseMimeType: "application/json",
+                responseSchema: RESPONSE_SCHEMA,
+              },
+            }),
+            timeoutMs,
+            model
+          );
+          return parseGrievanceResponse(response.text ?? "", model);
         },
+      });
+      return NextResponse.json({ grievance: { ...data, modelUsed } });
+    } catch {
+      return NextResponse.json(
+        { error: "Unable to apply voice edit right now. Please try speaking again." },
         { status: 502 }
       );
     }
+  }
+
+  // 4. Default analyze mode (primary gemini-3.8-flash -> fallback gemini-3.5-flash-lite across keys)
+  const transcript = body.transcript?.trim() ?? "";
+  if (transcript.length < 5) {
+    return NextResponse.json(
+      { error: "Please provide a spoken complaint (at least 5 characters)." },
+      { status: 400 }
+    );
+  }
+
+  const prompt = buildAnalyzePrompt(transcript, language, location);
+
+  try {
+    const { data, modelUsed } = await executeWithKeyAndModelFallback({
+      apiKeys,
+      modelsOrder: [
+        { model: PRIMARY_MODEL, timeoutMs: PRIMARY_TIMEOUT_MS },
+        { model: FALLBACK_MODEL, timeoutMs: FALLBACK_TIMEOUT_MS },
+      ],
+      run: async (ai, model, timeoutMs) => {
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              temperature: 0.2,
+              responseMimeType: "application/json",
+              responseSchema: RESPONSE_SCHEMA,
+            },
+          }),
+          timeoutMs,
+          model
+        );
+        return parseGrievanceResponse(response.text ?? "", model);
+      },
+    });
+
+    return NextResponse.json({
+      grievance: { ...data, modelUsed },
+    });
+  } catch (err) {
+    console.error("[VoiceGov] All Gemini keys/models failed:", err);
+    return NextResponse.json(
+      {
+        error:
+          "Unable to process the grievance with Gemini right now (API quota or connection limit reached). Please verify your GEMINI_API_KEY(s) and try again.",
+      },
+      { status: 502 }
+    );
   }
 }

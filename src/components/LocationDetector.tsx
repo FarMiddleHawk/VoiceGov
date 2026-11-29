@@ -318,7 +318,6 @@ export function LocationDetector({
         ) : (
           <Cta
             label={copy.applyManualCta}
-            hintPrefix={copy.slideHintPrefix}
             onClick={handleApplyManual}
           />
         )}

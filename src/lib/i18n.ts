@@ -51,7 +51,15 @@ export interface UiCopy {
   loadSampleChip: string;
   readAloudChip: string;
   stopAudioChip: string;
+  editByVoiceChip: string;
+  cancelEditChip: string;
+  voiceAutoOnChip: string;
+  voiceAutoOffChip: string;
   complaintLabel: string;
+  complaintVoiceEmpty: string;
+  complaintEditModeBanner: string;
+  applyingVoiceEditStatus: string;
+  voiceEditAppliedMsg: string;
   complaintPlaceholder: (lang: LanguageOption) => string;
   analyseCta: string;
   pleaseWaitCta: string;
@@ -70,6 +78,14 @@ export interface UiCopy {
   step1Title: string;
   step2Title: string;
   step3Title: string;
+  step3SummaryHeading: string;
+  voiceConfirmPrompt: string;
+  voiceConfirmListening: string;
+  voiceConfirmProcessing: string;
+  voiceEditConfirmSuccess: string;
+  step1Speech: (category: string, prompt: string) => string;
+  step2Speech: (ward: string, authority: string, department: string) => string;
+  step3Speech: (category: string, summary: string, ward: string, authority: string) => string;
   listenChip: (lang: LanguageOption) => string;
   wardKey: string;
   municipalBodyKey: string;
@@ -148,31 +164,47 @@ const EN_COPY: UiCopy = {
   loadSampleChip: "Load sample complaint",
   readAloudChip: "Read aloud",
   stopAudioChip: "Stop audio",
-  complaintLabel: "Your complaint (edit if needed)",
-  complaintPlaceholder: (lang) => `Speak or type in ${lang.englishName}…`,
+  editByVoiceChip: "Edit by voice",
+  cancelEditChip: "Cancel voice edit",
+  voiceAutoOnChip: "Voice guide: On",
+  voiceAutoOffChip: "Voice guide: Off",
+  complaintLabel: "Spoken complaint",
+  complaintVoiceEmpty: "Tap the mic above and speak your complaint. No typing needed.",
+  complaintEditModeBanner: "Voice edit active: speak what you want to add, remove, or change.",
+  applyingVoiceEditStatus: "Updating complaint from your voice…",
+  voiceEditAppliedMsg: "Updated your complaint by voice.",
+  complaintPlaceholder: (lang) => `Speak in ${lang.englishName}…`,
   analyseCta: "Analyse complaint",
   pleaseWaitCta: "Please wait…",
   loadedSampleMsg: (lang) => `Loaded sample ${lang.englishName} complaint.`,
   speechTtsUnavailable: "Audio read-back is not supported in this browser.",
   speechBrowserUnsupported:
-    "Voice capture isn't supported in this browser. Type below or tap Load sample complaint.",
+    "Voice capture isn't supported in this browser. Tap Load sample complaint.",
   switchedToAudioMsg:
-    "Browser speech service unavailable — switched to direct microphone audio recording. Speak now, then tap stop.",
+    "Switched to direct microphone audio recording. Speak now, then tap stop.",
   recordingAudioMsg: (lang) =>
     `Recording audio in ${lang.englishName}… Tap stop when finished.`,
   noAudioCapturedMsg:
-    "No audio captured. Tap the mic again, type below, or load a sample.",
+    "No audio captured. Tap the mic again to speak.",
   transcribingAudioMsg: (lang) =>
     `Transcribing your ${lang.englishName} audio…`,
-  transcribedDoneMsg: "Audio transcribed. Review or edit below.",
+  transcribedDoneMsg: "Captured by voice. Say 'Analyse' or tap Edit by voice to adjust.",
   micBlockedMsg:
-    "Microphone permission blocked or unavailable. Type your complaint or tap Load sample complaint.",
-  noSpeechMsg: "No speech detected. Try speaking closer to the mic or load a sample.",
-  voiceStoppedMsg: "Voice capture stopped. You can type below or load a sample complaint.",
+    "Microphone permission blocked. Allow mic access or tap Load sample complaint.",
+  noSpeechMsg: "No speech detected. Tap the mic and speak clearly.",
+  voiceStoppedMsg: "Voice capture stopped. Tap the mic to speak again.",
   stepOf3: (step) => `Step ${step} of 3`,
   step1Title: "Issue category & summary",
   step2Title: "Detected ward & municipal body",
-  step3Title: "Final submit",
+  step3Title: "Review summary & submit",
+  step3SummaryHeading: "Grievance summary before submitting",
+  voiceConfirmPrompt: "Tap mic & say 'Confirm', 'Back', or speak any edit",
+  voiceConfirmListening: "Listening… say 'Confirm' or speak your edit",
+  voiceConfirmProcessing: "Updating grievance from your voice…",
+  voiceEditConfirmSuccess: "Updated details from your voice.",
+  step1Speech: (category, prompt) => `Step 1. Category: ${category}. ${prompt} Say Confirm to continue, or speak any change.`,
+  step2Speech: (ward, authority, department) => `Step 2. Routing to ${ward}, ${authority}, ${department}. Say Confirm to continue, or speak any change.`,
+  step3Speech: (category, summary, ward, authority) => `Final step. ${category} grievance for ${ward}, ${authority}. Summary: ${summary}. Say Submit to file your ticket, or speak any edit.`,
   listenChip: (lang) => `Listen (${lang.nativeName})`,
   wardKey: "Ward",
   municipalBodyKey: "Municipal body",
@@ -262,31 +294,47 @@ const TA_COPY: UiCopy = {
   loadSampleChip: "மாதிரி புகாரை ஏற்று",
   readAloudChip: "சத்தமாக வாசி",
   stopAudioChip: "ஒலியை நிறுத்து",
-  complaintLabel: "உங்கள் புகார் (தேவைப்பட்டால் திருத்தவும்)",
-  complaintPlaceholder: () => "தமிழில் பேசவும் அல்லது தட்டச்சு செய்யவும்…",
+  editByVoiceChip: "குரல் மூலம் திருத்து",
+  cancelEditChip: "திருத்தத்தை ரத்து செய்",
+  voiceAutoOnChip: "குரல் வழிகாட்டி: இயக்கம்",
+  voiceAutoOffChip: "குரல் வழிகாட்டி: நிறுத்தம்",
+  complaintLabel: "குரல் மூலம் பதிவு செய்யப்பட்ட புகார்",
+  complaintVoiceEmpty: "மேலே உள்ள மைக்கைத் தட்டி உங்கள் புகாரைப் பேசுங்கள். தட்டச்சு தேவையில்லை.",
+  complaintEditModeBanner: "குரல் திருத்தம் செயலில்: சேர்க்க அல்லது மாற்ற வேண்டியதைப் பேசுங்கள்.",
+  applyingVoiceEditStatus: "உங்கள் குரலின்படி புகார் புதுப்பிக்கப்படுகிறது…",
+  voiceEditAppliedMsg: "உங்கள் குரலின்படி புகார் திருத்தப்பட்டது.",
+  complaintPlaceholder: () => "தமிழில் பேசுங்கள்…",
   analyseCta: "புகாரை ஆய்வு செய்",
   pleaseWaitCta: "காத்திருக்கவும்…",
   loadedSampleMsg: () => "மாதிரி தமிழ் புகார் ஏற்றப்பட்டது.",
   speechTtsUnavailable: "இந்த உலாவியில் ஒலி வாசிப்பு ஆதரிக்கப்படவில்லை.",
   speechBrowserUnsupported:
-    "இந்த உலாவியில் குரல் பதிவு ஆதரிக்கப்படவில்லை. கீழே தட்டச்சு செய்யவும் அல்லது மாதிரி புகாரை ஏற்றவும்.",
+    "இந்த உலாவியில் குரல் பதிவு ஆதரிக்கப்படவில்லை. மாதிரி புகாரை ஏற்றவும்.",
   switchedToAudioMsg:
-    "உலாவி பேச்சு சேவை கிடைக்கவில்லை — நேரடி மைக் ஒலிப்பதிவுக்கு மாற்றப்பட்டது. பேசிவிட்டு நிறுத்த தட்டவும்.",
+    "நேரடி மைக் ஒலிப்பதிவுக்கு மாற்றப்பட்டது. பேசிவிட்டு நிறுத்த தட்டவும்.",
   recordingAudioMsg: () => "தமிழில் ஒலிப்பதிவு நடைபெறுகிறது… முடிந்ததும் நிறுத்த தட்டவும்.",
   noAudioCapturedMsg:
-    "ஒலி பதிவாகவில்லை. மீண்டும் மைக்கைத் தட்டவும் அல்லது கீழே தட்டச்சு செய்யவும்.",
+    "ஒலி பதிவாகவில்லை. மீண்டும் மைக்கைத் தட்டிப் பேசுங்கள்.",
   transcribingAudioMsg: () => "உங்கள் தமிழ் ஒலி எழுத்தாக மாற்றப்படுகிறது…",
-  transcribedDoneMsg: "ஒலி எழுத்தாக மாற்றப்பட்டது. கீழே சரிபார்த்து திருத்தவும்.",
+  transcribedDoneMsg: "குரல் பதிவு செய்யப்பட்டது. மாற்ற 'குரல் மூலம் திருத்து' என்பதைத் தட்டவும்.",
   micBlockedMsg:
-    "மைக் அனுமதி தடுக்கப்பட்டுள்ளது. கீழே தட்டச்சு செய்யவும் அல்லது மாதிரி புகாரை ஏற்றவும்.",
+    "மைக் அனுமதி தடுக்கப்பட்டுள்ளது. அனுமதி அளிக்கவும் அல்லது மாதிரி புகாரை ஏற்றவும்.",
   noSpeechMsg:
-    "பேச்சு கேட்கவில்லை. மைக்கிற்கு அருகில் பேசவும் அல்லது மாதிரி புகாரை ஏற்றவும்.",
+    "பேச்சு கேட்கவில்லை. மைக்கைத் தட்டித் தெளிவாகப் பேசுங்கள்.",
   voiceStoppedMsg:
-    "குரல் பதிவு நின்றது. கீழே தட்டச்சு செய்யவும் அல்லது மாதிரி புகாரை ஏற்றவும்.",
+    "குரல் பதிவு நின்றது. மீண்டும் பேச மைக்கைத் தட்டவும்.",
   stepOf3: (step) => `படி ${step} / 3`,
   step1Title: "பிரச்சனை வகை & சுருக்கம்",
   step2Title: "கண்டறியப்பட்ட வார்டு & நகராட்சி",
-  step3Title: "இறுதி சமர்ப்பிப்பு",
+  step3Title: "சுருக்கத்தைச் சரிபார்த்து சமர்ப்பி",
+  step3SummaryHeading: "சமர்ப்பிக்கும் முன் புகார் சுருக்கம்",
+  voiceConfirmPrompt: "மைக்கைத் தட்டி 'சரி' / 'சமர்ப்பி' எனக் கூறுங்கள் அல்லது திருத்தத்தைப் பேசுங்கள்",
+  voiceConfirmListening: "கேட்கிறது… 'சரி' எனக் கூறுங்கள் அல்லது மாற்றத்தைப் பேசுங்கள்",
+  voiceConfirmProcessing: "உங்கள் குரலின்படி விவரங்கள் புதுப்பிக்கப்படுகின்றன…",
+  voiceEditConfirmSuccess: "உங்கள் குரலின்படி விவரங்கள் திருத்தப்பட்டன.",
+  step1Speech: (category, prompt) => `படி ஒன்று. வகை: ${category}. ${prompt} தொடர 'சரி' எனக் கூறுங்கள், அல்லது மாற்றத்தைப் பேசுங்கள்.`,
+  step2Speech: (ward, authority, department) => `படி இரண்டு. ${ward}, ${authority}, ${department} துறைக்கு அனுப்பப்படும். தொடர 'சரி' எனக் கூறுங்கள், அல்லது மாற்றத்தைப் பேசுங்கள்.`,
+  step3Speech: (category, summary, ward, authority) => `இறுதிப் படி. ${ward}, ${authority} அமைப்புக்கான ${category} புகார். சுருக்கம்: ${summary}. சமர்ப்பிக்க 'சமர்ப்பி' எனக் கூறுங்கள், அல்லது மாற்றத்தைப் பேசுங்கள்.`,
   listenChip: () => "கேள் (தமிழ்)",
   wardKey: "வார்டு",
   municipalBodyKey: "நகராட்சி அமைப்பு",

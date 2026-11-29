@@ -3,21 +3,19 @@
 import { KeyboardEvent, ReactNode } from "react";
 import { GLASS_PILL_VARS, LiquiGlass, PrimaryCtaPill } from "./glass";
 
-/** Emerald-lime primary slider pill (FocusFlow PrimaryCtaPill) with a disabled state. */
+/** Emerald-lime primary pill button (FocusFlow PrimaryCtaPill) with a disabled state. */
 export function Cta({
   label,
   onClick,
   disabled = false,
-  hintPrefix = "Slide →",
 }: {
   label: string;
   onClick: () => void;
   disabled?: boolean;
-  hintPrefix?: string;
 }) {
   return (
     <div aria-disabled={disabled} className={disabled ? "pointer-events-none opacity-45" : ""}>
-      <PrimaryCtaPill label={label} disabled={disabled} hintPrefix={hintPrefix} onClick={disabled ? undefined : onClick} />
+      <PrimaryCtaPill label={label} disabled={disabled} onClick={disabled ? undefined : onClick} />
     </div>
   );
 }

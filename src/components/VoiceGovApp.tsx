@@ -40,6 +40,7 @@ export function VoiceGovApp() {
   const [busy, setBusy] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
+  const [voiceAuto, setVoiceAuto] = useState(true);
 
   const copy = getUiCopy(language.code);
 
@@ -125,6 +126,12 @@ export function VoiceGovApp() {
                 location={location}
                 transcript={transcript}
                 grievance={grievance}
+                onGrievanceChange={(updated) => {
+                  setGrievance(updated);
+                  if (updated.ward && updated.ward !== location.ward) {
+                    setLocation({ ...location, ward: updated.ward });
+                  }
+                }}
                 onEditComplaint={() => setGrievance(null)}
                 onResetAll={() => {
                   setTranscript("");
@@ -132,6 +139,8 @@ export function VoiceGovApp() {
                   setApiError(null);
                   setScreen("language");
                 }}
+                voiceAuto={voiceAuto}
+                onToggleVoiceAuto={() => setVoiceAuto((v) => !v)}
               />
             ) : screen === "language" ? (
               <LanguageGrid
@@ -181,7 +190,6 @@ export function VoiceGovApp() {
                 )}
                 <Cta
                   label={copy.confirmLocationCta}
-                  hintPrefix={copy.slideHintPrefix}
                   disabled={!location}
                   onClick={() => setScreen("voice")}
                 />
@@ -218,6 +226,8 @@ export function VoiceGovApp() {
                   onSubmitComplaint={submitComplaint}
                   isSubmitting={busy}
                   apiError={apiError}
+                  voiceAuto={voiceAuto}
+                  onToggleVoiceAuto={() => setVoiceAuto((v) => !v)}
                 />
               </div>
             )}
