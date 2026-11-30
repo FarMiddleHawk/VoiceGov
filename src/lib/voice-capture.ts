@@ -20,7 +20,7 @@ export function blobToBase64(blob: Blob): Promise<string> {
 export function isConfirmVoiceCommand(text: string): boolean {
   const normalized = text.trim().toLowerCase();
   if (!normalized || normalized.length > 48) return false;
-  return /^(yes|yeah|yep|ok|okay|confirm|confirmed|approve|approved|next|proceed|submit|done|send|file|go ahead|haan|ha|ji|theek hai|sahi|aam|aama|sari|seri|thodar|samarp|உறுதி|ஆம்|ஆமாம்|சரி|தொடரவும்|தொடர்|சமர்ப்பி|சமர்ப்பிக்கவும்|அனுப்பு|हां|हाँ|ठीक है|आगे|भेजें)[\s.!?,]*$/i.test(
+  return /^(yes|yeah|yep|ok|okay|confirm|confirmed|approve|approved|next|proceed|submit|done|send|file|go ahead|haan|ha|ji|theek|theek hai|sahi|aam|aama|sari|seri|thodar|samarp|avunu|sare|pampu|houdu|howdu|athe|sheri|ho|barobar|pudhe|pathva|barabar|moklo|theek aa|bhejo|haa|thik|joma|hoy|pothaok|ഉറപ്പ്|ശരി|അതെ|സമർപ്പിക്കുക|உறுதி|ஆம்|ஆமாம்|சரி|தொடரவும்|தொடர்|சமர்ப்பி|சமர்ப்பிக்கவும்|அனுப்பு|అవును|సరే|సమర్పించు|పంపు|ಹೌದು|ಸರಿ|ದೃಢೀಕರಿಸಿ|ಸಲ್ಲಿಸು|हां|हाँ|जी|ठीक|ठीक है|पुष्टि|आगे|सबमिट|भेजें|हो|बरोबर|पुढे|पाठवा|हा|બરાબર|મોકલો|ਹਾਂ|ਠੀਕ|ਭੇਜੋ|হ্যাঁ|ঠিক|নিশ্চিত|জমা|ହଁ|ଠିକ୍|ଦାଖল|হয়|দাখিল|ہاں|ٹھیک|تصدیق|جمع|पक्का|पठाऊ|खात्री|धाडात|पुष्टि करू|जमा करू|जागोन|दैथाय|सम्यक्|समर्पयतु|ᱴᱷᱤᱠ|ᱠᱩᱞ|ꯆꯨꯝꯃꯤ|ꯊꯥꯖꯤꯜꯂꯨ)[\s.!?,।॥]*$/i.test(
     normalized
   );
 }
@@ -28,7 +28,7 @@ export function isConfirmVoiceCommand(text: string): boolean {
 export function isBackVoiceCommand(text: string): boolean {
   const normalized = text.trim().toLowerCase();
   if (!normalized || normalized.length > 32) return false;
-  return /^(back|go back|previous|cancel|wapas|peeche|பின்செல்|பின்|திரும்பு|ரத்து)[\s.!?,]*$/i.test(
+  return /^(back|go back|previous|cancel|wapas|peeche|piche|பின்செல்|பின்|திரும்பு|ரத்து|వెనక్కి|ಹಿಂದಕ್ಕೆ|തിരികെ|वापस|पीछे|मागे|पाछा|पछाडि|पਿੱਛੇ|পিছনে|ପଛକୁ|পিছলৈ|پتھ|واپس|फाटीं|पाछू|उनदुं|पिच्छें|पृष्ठतः|ᱛᱟᱭᱚᱢ)[\s.!?,।॥]*$/i.test(
     normalized
   );
 }
@@ -36,7 +36,7 @@ export function isBackVoiceCommand(text: string): boolean {
 export function isSubmitVoiceCommand(text: string): boolean {
   const normalized = text.trim().toLowerCase();
   if (!normalized || normalized.length > 48) return false;
-  return /^(analyse|analyze|submit|confirm|next|proceed|send|done|ஆம்|சரி|ஆய்வு|சமர்ப்பி|அனுப்பு)[\s.!?,]*$/i.test(
+  return /^(analyse|analyze|submit|confirm|next|proceed|send|done|ஆம்|சரி|ஆய்வு|சமர்ப்பி|அனுப்பு|हां|हाँ|ठीक|सबमिट|भेजें|అవును|సరే|సమర్పించు|ಹೌದು|ಸರಿ|ಸಲ್ಲಿಸು|അതെ|ശരി|സമർപ്പിക്കുക|हो|पाठवा|हा|મોકલો|ਹਾਂ|ਭੇਜੋ|হ্যাঁ|জমা|ହଁ|ଦାଖল|ہاں|جمع)[\s.!?,।॥]*$/i.test(
     normalized
   );
 }

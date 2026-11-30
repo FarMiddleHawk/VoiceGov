@@ -46,7 +46,8 @@ export function VoiceGovApp() {
 
   useEffect(() => {
     document.documentElement.lang = language.iso639;
-  }, [language.iso639]);
+    document.documentElement.dir = language.dir ?? "ltr";
+  }, [language.iso639, language.dir]);
 
   async function submitComplaint() {
     if (!location) return;
@@ -111,7 +112,7 @@ export function VoiceGovApp() {
                 tabIndex={-1}
                 className="text-[20px] font-extrabold tracking-[-0.02em] text-[#17181a]"
               >
-                {language.code === "ta" ? "வாய்ஸ்கவ் · VoiceGov" : "VoiceGov"}
+                {copy.appBrand}
               </h1>
               {screen !== "language" ? (
                 <LimeBadge>{language.nativeName}</LimeBadge>

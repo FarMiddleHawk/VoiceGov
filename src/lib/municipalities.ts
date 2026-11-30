@@ -375,13 +375,14 @@ export function buildLocationFromNominatim(
   }
 
   const cleanLocality = locality
-    .replace(/\b(?:ward|division|circle|prabhag)\s*(?:no\.?|#)?\s*[a-z0-9/]+\s*[-–,]?\s*/i, "")
+    .replace(/\b(?:ward|division|circle|prabhag)\s*(?:no\.?|number|#|-)?\s*[a-z0-9/]+\s*[-–,]?\s*/i, "")
     .trim();
 
+  const effectiveName = cleanLocality || addr.suburb || addr.city_district || addr.county || city;
   const ward =
-    cleanLocality && cleanLocality.toLowerCase() !== detectedWardLabel.toLowerCase()
-      ? `${detectedWardLabel} - ${cleanLocality}`
-      : detectedWardLabel;
+    effectiveName && effectiveName.toLowerCase() !== detectedWardLabel.toLowerCase()
+      ? `${detectedWardLabel} - ${effectiveName}`
+      : `${detectedWardLabel} - ${city}`;
 
   const state = addr.state || "India";
   const { authority, authorityShort, authorityLevel } = resolveLocalAuthority({

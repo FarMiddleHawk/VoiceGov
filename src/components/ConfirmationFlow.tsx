@@ -108,7 +108,7 @@ export function ConfirmationFlow({
       id: `VG-${new Date().getFullYear()}-${code}-${Math.floor(
         100000 + Math.random() * 900000
       )}`,
-      at: new Date().toLocaleString(language.code === "ta" ? "ta-IN" : "en-IN"),
+      at: new Date().toLocaleString(language.speechLocale || "en-IN"),
     });
   }
 

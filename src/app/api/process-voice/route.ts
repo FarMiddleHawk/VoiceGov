@@ -118,7 +118,7 @@ function buildAnalyzePrompt(
     "OUTPUT REQUIREMENTS:",
     "1. category: Concise municipal grievance category.",
     `2. department: Specific department within ${location.authorityShort} (e.g., "Electrical / Streetlighting Division — ${location.authorityShort}").`,
-    `3. ward: Confirm "${location.ward}" (include specific street/landmark from transcript if helpful).`,
+    `3. ward: Confirm "${location.ward}" preserving BOTH the ward number and ward/locality name (never drop the ward number).`,
     "4. summary: Clear, factual English summary (1-2 sentences) capturing exact issue, duration, and location cues.",
     `5. confirmationPromptInUserLanguage: Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script, summarizing the issue and ward and asking the citizen to confirm before submitting.`,
     `6. categoryInUserLanguage, departmentInUserLanguage, summaryInUserLanguage: Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script so the citizen sees the entire UI in their chosen language.`,
