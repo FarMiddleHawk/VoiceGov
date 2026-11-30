@@ -26,42 +26,66 @@ const RESPONSE_SCHEMA = {
     category: {
       type: Type.STRING,
       description:
-        "Standard municipal civic issue category such as Roads & Footpaths, Streetlighting, Solid Waste & Sanitation, Water Supply, Storm Water & Drainage, Public Health, or Parks & Civic Amenities.",
+        "Standard municipal civic issue category (or all detected categories joined with ' & ', e.g. 'Streetlighting & Solid Waste Management', when multiple issues are reported).",
     },
     department: {
       type: Type.STRING,
       description:
-        "Specific local or state municipal department under the provided municipal authority. Never a central government ministry.",
+        "Specific local or state municipal department(s) under the provided municipal authority (join multiple departments with ' & ' if multiple issues are reported). Never a central government ministry.",
     },
     ward: {
       type: Type.STRING,
       description:
-        "Confirmed ward/locality name for routing, preserving the provided ward or refining from the complaint if mentioned.",
+        "Confirmed ward/locality name for routing, preserving BOTH the ward number and locality name.",
     },
     summary: {
       type: Type.STRING,
       description:
-        "Clear, factual, 1-2 sentence English summary of the citizen's grievance suitable for an official municipal ticket.",
+        "Clear, factual, 1-2 sentence English summary capturing ALL distinct civic issues reported by the citizen.",
     },
     confirmationPromptInUserLanguage: {
       type: Type.STRING,
       description:
-        "A polite, clear 1-2 sentence confirmation prompt written strictly in the user's chosen language and native script asking them to verify the issue summary and ward before filing.",
+        "A polite, clear 1-2 sentence confirmation prompt written strictly in the user's chosen language and native script asking them to verify ALL summarized issues and ward before filing.",
     },
     categoryInUserLanguage: {
       type: Type.STRING,
       description:
-        "The same municipal grievance category translated into the user's chosen language and native script (or English if English is chosen).",
+        "All detected municipal grievance categories translated into the user's chosen language and native script (joined with ' & ' if multiple).",
     },
     departmentInUserLanguage: {
       type: Type.STRING,
       description:
-        "The municipal department name translated/explained in the user's chosen language and native script (or English if English is chosen).",
+        "All routed municipal department names translated/explained in the user's chosen language and native script (joined with ' & ' if multiple).",
     },
     summaryInUserLanguage: {
       type: Type.STRING,
       description:
-        "Clear 1-2 sentence summary of the grievance written strictly in the user's chosen language and native script.",
+        "Clear 1-2 sentence summary covering ALL reported issues written strictly in the user's chosen language and native script.",
+    },
+    issues: {
+      type: Type.ARRAY,
+      description:
+        "List of every distinct civic issue mentioned in the complaint (1 item for single-issue, 2+ items when multiple issues such as streetlighting AND waste collection/drainage are mentioned).",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          category: { type: Type.STRING },
+          department: { type: Type.STRING },
+          summary: { type: Type.STRING },
+          categoryInUserLanguage: { type: Type.STRING },
+          departmentInUserLanguage: { type: Type.STRING },
+          summaryInUserLanguage: { type: Type.STRING },
+        },
+        required: [
+          "category",
+          "department",
+          "summary",
+          "categoryInUserLanguage",
+          "departmentInUserLanguage",
+          "summaryInUserLanguage",
+        ],
+      },
     },
   },
   required: [
@@ -73,6 +97,7 @@ const RESPONSE_SCHEMA = {
     "categoryInUserLanguage",
     "departmentInUserLanguage",
     "summaryInUserLanguage",
+    "issues",
   ],
 };
 
@@ -116,12 +141,13 @@ function buildAnalyzePrompt(
     `- Citizen Preferred Language: ${language.englishName} (${language.nativeName}, code: ${language.code})`,
     "",
     "OUTPUT REQUIREMENTS:",
-    "1. category: Concise municipal grievance category.",
-    `2. department: Specific department within ${location.authorityShort} (e.g., "Electrical / Streetlighting Division — ${location.authorityShort}").`,
-    `3. ward: Confirm "${location.ward}" preserving BOTH the ward number and ward/locality name (never drop the ward number).`,
-    "4. summary: Clear, factual English summary (1-2 sentences) capturing exact issue, duration, and location cues.",
-    `5. confirmationPromptInUserLanguage: Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script, summarizing the issue and ward and asking the citizen to confirm before submitting.`,
-    `6. categoryInUserLanguage, departmentInUserLanguage, summaryInUserLanguage: Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script so the citizen sees the entire UI in their chosen language.`,
+    "1. Detect EVERY distinct civic issue in the complaint (do NOT drop secondary issues—e.g. if both broken streetlights AND uncollected garbage/drainage are mentioned, list BOTH in `issues` and combine them in `category` and `department`).",
+    `2. issues: Return one entry per distinct civic issue, each with its own category and local department under ${location.authorityShort}.`,
+    `3. category & department: Combine all detected categories (e.g. "Streetlighting & Solid Waste Management") and departments (e.g. "Electrical / Streetlighting Division & Solid Waste Management Department — ${location.authorityShort}").`,
+    `4. ward: Confirm "${location.ward}" preserving BOTH the ward number and ward/locality name (never drop the ward number).`,
+    "5. summary: Clear, factual English summary (1-2 sentences) capturing ALL reported issues, duration, and location cues.",
+    `6. confirmationPromptInUserLanguage: Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script, summarizing all issues and the ward and asking the citizen to confirm before submitting.`,
+    `7. categoryInUserLanguage, departmentInUserLanguage, summaryInUserLanguage (and each item's localized fields in issues): Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script so the citizen sees every category, department, and summary in their chosen language.`,
     "",
     `Citizen Complaint Transcript:\n"""${transcript}"""`,
   ].join("\n");
@@ -151,6 +177,7 @@ function buildEditGrievancePrompt(
       categoryInUserLanguage: current.categoryInUserLanguage,
       departmentInUserLanguage: current.departmentInUserLanguage,
       summaryInUserLanguage: current.summaryInUserLanguage,
+      issues: current.issues,
     })}`,
     "",
     editInstruction
@@ -192,15 +219,56 @@ function parseGrievanceResponse(rawText: string, model: string): Omit<ProcessedG
   ) {
     throw new Error(`Incomplete structured JSON from ${model}`);
   }
+
+  const issues = Array.isArray(parsed.issues)
+    ? parsed.issues
+        .filter((item) => item?.category && item?.department && item?.summary)
+        .map((item) => ({
+          category: item.category.trim(),
+          department: item.department.trim(),
+          summary: item.summary.trim(),
+          categoryInUserLanguage:
+            item.categoryInUserLanguage?.trim() || item.category.trim(),
+          departmentInUserLanguage:
+            item.departmentInUserLanguage?.trim() || item.department.trim(),
+          summaryInUserLanguage:
+            item.summaryInUserLanguage?.trim() || item.summary.trim(),
+        }))
+    : undefined;
+
+  const dedupeJoin = (vals: string[]) =>
+    Array.from(new Set(vals.map((v) => v.trim()).filter(Boolean))).join(" & ");
+
+  const combinedCategory =
+    issues && issues.length > 1
+      ? dedupeJoin(issues.map((i) => i.category))
+      : parsed.category.trim();
+
+  const combinedDepartment =
+    issues && issues.length > 1
+      ? dedupeJoin(issues.map((i) => i.department))
+      : parsed.department.trim();
+
+  const combinedCategoryLocal =
+    issues && issues.length > 1
+      ? dedupeJoin(issues.map((i) => i.categoryInUserLanguage || i.category))
+      : parsed.categoryInUserLanguage?.trim() || combinedCategory;
+
+  const combinedDepartmentLocal =
+    issues && issues.length > 1
+      ? dedupeJoin(issues.map((i) => i.departmentInUserLanguage || i.department))
+      : parsed.departmentInUserLanguage?.trim() || combinedDepartment;
+
   return {
-    category: parsed.category.trim(),
-    department: parsed.department.trim(),
+    category: combinedCategory,
+    department: combinedDepartment,
     ward: parsed.ward.trim(),
     summary: parsed.summary.trim(),
     confirmationPromptInUserLanguage: parsed.confirmationPromptInUserLanguage.trim(),
-    categoryInUserLanguage: parsed.categoryInUserLanguage?.trim() || parsed.category.trim(),
-    departmentInUserLanguage: parsed.departmentInUserLanguage?.trim() || parsed.department.trim(),
+    categoryInUserLanguage: combinedCategoryLocal,
+    departmentInUserLanguage: combinedDepartmentLocal,
     summaryInUserLanguage: parsed.summaryInUserLanguage?.trim() || parsed.summary.trim(),
+    issues,
   };
 }
 

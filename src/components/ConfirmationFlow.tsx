@@ -511,7 +511,19 @@ export function ConfirmationFlow({
             >
               {copy.step1Title}
             </h2>
-            <LimeBadge>{displayCategory}</LimeBadge>
+            {grievance.issues && grievance.issues.length > 1 ? (
+              <div className="flex flex-wrap gap-2">
+                {grievance.issues.map((item, idx) => (
+                  <LimeBadge key={`${item.category}-${idx}`}>
+                    {language.code !== "en" && item.categoryInUserLanguage
+                      ? item.categoryInUserLanguage
+                      : item.category}
+                  </LimeBadge>
+                ))}
+              </div>
+            ) : (
+              <LimeBadge>{displayCategory}</LimeBadge>
+            )}
             <p className="mt-3 text-[16px] leading-relaxed text-[#17181a]">
               {displaySummary}
             </p>

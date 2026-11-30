@@ -22,6 +22,15 @@ export interface LocationInfo {
   longitude?: number;
 }
 
+export interface GrievanceIssueItem {
+  category: string;
+  department: string;
+  summary: string;
+  categoryInUserLanguage?: string;
+  departmentInUserLanguage?: string;
+  summaryInUserLanguage?: string;
+}
+
 export interface ProcessedGrievance {
   category: string;
   department: string;
@@ -31,6 +40,7 @@ export interface ProcessedGrievance {
   categoryInUserLanguage?: string;
   departmentInUserLanguage?: string;
   summaryInUserLanguage?: string;
+  issues?: GrievanceIssueItem[];
   modelUsed: string;
 }
 
