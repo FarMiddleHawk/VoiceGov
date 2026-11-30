@@ -72,6 +72,46 @@ export function getSpeechRecognitionCtor(): (new () => any) | null {
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
+export function needsNativeScriptNormalization(
+  text: string,
+  languageCode: string
+): boolean {
+  if (!languageCode || languageCode === "en") return false;
+  return /[A-Za-z]{2,}/.test(text.trim());
+}
+
+export async function normalizeTranscriptScriptViaApi(
+  transcript: string,
+  language: LanguageOption,
+  timeoutMs = 15000
+): Promise<string> {
+  const trimmed = transcript.trim();
+  if (!trimmed || !needsNativeScriptNormalization(trimmed, language.code)) {
+    return transcript;
+  }
+
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch("/api/process-voice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        mode: "normalize-transcript",
+        transcript: trimmed,
+        language,
+      }),
+    });
+    const data = (await res.json()) as { transcript?: string };
+    return res.ok && data.transcript?.trim() ? data.transcript.trim() : transcript;
+  } catch {
+    return transcript;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function transcribeBlobViaApi(
   blob: Blob,
   language: LanguageOption,

@@ -7,6 +7,8 @@ import {
   blobToBase64,
   getSpeechRecognitionCtor,
   isSubmitVoiceCommand,
+  needsNativeScriptNormalization,
+  normalizeTranscriptScriptViaApi,
   speakText,
   stopSpeaking,
   transcribeBlobViaApi,
@@ -81,6 +83,21 @@ export function VoiceIntake({
       stopSpeaking();
     };
   }, []);
+
+  async function convertTranscriptToNativeScript(rawText: string) {
+    const c = copyRef.current;
+    if (!needsNativeScriptNormalization(rawText, language.code)) return;
+
+    setBusyVoice(true);
+    setMsg(c.transcribingAudioMsg(language));
+    try {
+      const converted = await normalizeTranscriptScriptViaApi(rawText, language);
+      onTranscriptChange(converted);
+      setMsg(c.transcribedDoneMsg);
+    } finally {
+      setBusyVoice(false);
+    }
+  }
 
   async function applyVoiceEdit(payload: {
     editInstruction?: string;
@@ -259,6 +276,7 @@ export function VoiceIntake({
     baseRef.current = transcript ? `${transcript.trim()} ` : "";
 
     let switchedToAudio = false;
+    let capturedSpeech = "";
     let capturedEditSpeech = "";
 
     r.onresult = (e: any) => {
@@ -267,6 +285,7 @@ export function VoiceIntake({
       if (forEdit) {
         capturedEditSpeech = t.trim();
       } else {
+        capturedSpeech = t;
         onTranscriptChange(baseRef.current + t);
       }
     };
@@ -307,6 +326,12 @@ export function VoiceIntake({
         } else {
           void applyVoiceEdit({ editInstruction: capturedEditSpeech });
         }
+        return;
+      }
+      const finalText =
+        (baseRef.current + capturedSpeech).trim() || transcriptRef.current.trim();
+      if (!forEdit && finalText && needsNativeScriptNormalization(finalText, language.code)) {
+        void convertTranscriptToNativeScript(finalText);
       }
     };
 

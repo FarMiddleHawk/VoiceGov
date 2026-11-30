@@ -9,7 +9,12 @@ const PRIMARY_TIMEOUT_MS = 5500;
 const FALLBACK_TIMEOUT_MS = 12000;
 
 interface ProcessVoiceRequestBody {
-  mode?: "analyze" | "transcribe" | "edit-transcript" | "edit-grievance";
+  mode?:
+    | "analyze"
+    | "transcribe"
+    | "normalize-transcript"
+    | "edit-transcript"
+    | "edit-grievance";
   transcript?: string;
   previousTranscript?: string;
   editInstruction?: string;
@@ -119,6 +124,63 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
+const NATIVE_SCRIPT_BY_CODE: Record<string, string> = {
+  as: "Bengali–Assamese script (অসমীয়া)",
+  bn: "Bengali script (বাংলা)",
+  brx: "Devanagari script (देवनागरी)",
+  doi: "Devanagari script (देवनागरी)",
+  gu: "Gujarati script (ગુજરાતી)",
+  hi: "Devanagari script (देवनागरी)",
+  kn: "Kannada script (ಕನ್ನಡ)",
+  ks: "Perso-Arabic Kashmiri script (کٲشُر)",
+  kok: "Devanagari script (देवनागरी)",
+  mai: "Devanagari script (देवनागरी)",
+  ml: "Malayalam script (മലയാളം)",
+  mni: "Meitei Mayek script (ꯃꯩꯇꯩ ꯃꯌꯦꯛ)",
+  mr: "Devanagari script (देवनागरी)",
+  ne: "Devanagari script (देवनागरी)",
+  or: "Odia script (ଓଡ଼ିଆ)",
+  pa: "Gurmukhi script (ਗੁਰਮੁਖੀ)",
+  sa: "Devanagari script (देवनागरी)",
+  sat: "Ol Chiki script (ᱥᱟᱱᱛᱟᱲᱤ)",
+  sd: "Arabic Sindhi script (سنڌي)",
+  ta: "Tamil script (தமிழ்)",
+  te: "Telugu script (తెలుగు)",
+  ur: "Perso-Arabic Urdu script (اردو)",
+};
+
+function getNativeScriptInstruction(language: LanguageOption): string {
+  if (language.code === "en") {
+    return "Write strictly in clear English.";
+  }
+  const scriptName =
+    NATIVE_SCRIPT_BY_CODE[language.code] ?? `${language.nativeName} authentic native script`;
+  return `Write STRICTLY in ${language.englishName} (${language.nativeName}) using ${scriptName}. NEVER output Romanized, transliterated, or Hinglish text in English/Latin letters (e.g. for Hindi write 'बहुत दिन से...' in Devanagari, NEVER 'bahut din se...'). Write even common loanwords (such as ward, bus stop, street light) in ${scriptName}.`;
+}
+
+function isPredominantlyLatin(text: string): boolean {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  if (letters.length < 4) return false;
+  const latinCount = (text.match(/[A-Za-z]/g) ?? []).length;
+  return latinCount >= 4 && latinCount / letters.length > 0.35;
+}
+
+function assertNativeTranscriptText(
+  rawText: string | undefined,
+  language: LanguageOption,
+  model: string,
+  actionLabel: string
+): string {
+  const text = rawText?.trim() ?? "";
+  if (!text) throw new Error(`Empty ${actionLabel} returned by ${model}`);
+  if (language.code !== "en" && isPredominantlyLatin(text)) {
+    throw new Error(
+      `${model} returned Romanized text instead of ${language.nativeName} script`
+    );
+  }
+  return text;
+}
+
 function isModelOverloadError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /503|timed out|high demand|overloaded|unavailable/i.test(msg);
@@ -146,8 +208,8 @@ function buildAnalyzePrompt(
     `3. category & department: Combine all detected categories (e.g. "Streetlighting & Solid Waste Management") and departments (e.g. "Electrical / Streetlighting Division & Solid Waste Management Department — ${location.authorityShort}").`,
     `4. ward: Confirm "${location.ward}" preserving BOTH the ward number and ward/locality name (never drop the ward number).`,
     "5. summary: Clear, factual English summary (1-2 sentences) capturing ALL reported issues, duration, and location cues.",
-    `6. confirmationPromptInUserLanguage: Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script, summarizing all issues and the ward and asking the citizen to confirm before submitting.`,
-    `7. categoryInUserLanguage, departmentInUserLanguage, summaryInUserLanguage (and each item's localized fields in issues): Write strictly in ${language.englishName} (${language.nativeName}) using its authentic native script so the citizen sees every category, department, and summary in their chosen language.`,
+    `6. confirmationPromptInUserLanguage: ${getNativeScriptInstruction(language)} Summarize all issues and the ward and ask the citizen to confirm before submitting.`,
+    `7. categoryInUserLanguage, departmentInUserLanguage, summaryInUserLanguage (and each item's localized fields in issues): ${getNativeScriptInstruction(language)}`,
     "",
     `Citizen Complaint Transcript:\n"""${transcript}"""`,
   ].join("\n");
@@ -167,6 +229,7 @@ function buildEditGrievancePrompt(
     `Local Authority: ${location.authority} (${location.authorityLevel})`,
     `City/State: ${location.city}, ${location.state}`,
     `Preferred Language: ${language.englishName} (${language.nativeName}, code: ${language.code})`,
+    `Localized Fields Rule: For confirmationPromptInUserLanguage, categoryInUserLanguage, departmentInUserLanguage, summaryInUserLanguage, and localized issues fields: ${getNativeScriptInstruction(language)}`,
     "",
     `Current Structured Grievance JSON:\n${JSON.stringify({
       category: current.category,
@@ -194,7 +257,8 @@ function buildEditTranscriptPrompt(
   return [
     `You are editing a citizen's civic complaint written in ${language.englishName} (${language.nativeName}).`,
     "Apply the citizen's spoken edit instruction to the existing complaint (modify, add, correct, or replace as requested).",
-    `Return ONLY the complete updated complaint text in ${language.englishName} (${language.nativeName}) using its authentic script, with no quotes or commentary.`,
+    getNativeScriptInstruction(language),
+    "Return ONLY the complete updated complaint text with no quotes or commentary.",
     "",
     `Existing Complaint:\n"""${previousTranscript}"""`,
     "",
@@ -317,8 +381,7 @@ export async function POST(request: NextRequest) {
   if (apiKeys.length === 0) {
     return NextResponse.json(
       {
-        error:
-          "Server configuration error: GEMINI_API_KEY is missing. Set GEMINI_API_KEY (and optional GEMINI_API_KEY_2, GEMINI_API_KEY_3) in .env.local or Render Environment Variables.",
+        error: "Key Not Set",
       },
       { status: 500 }
     );
@@ -361,7 +424,11 @@ export async function POST(request: NextRequest) {
                   parts: [
                     { inlineData: { mimeType: audioMimeType, data: audioBase64 } },
                     {
-                      text: `Transcribe this spoken civic grievance accurately in ${language.englishName} (${language.nativeName}) using its authentic script. Return ONLY the verbatim transcript text with no commentary or quotes.`,
+                      text: [
+                        `Transcribe this spoken civic grievance accurately in ${language.englishName} (${language.nativeName}).`,
+                        getNativeScriptInstruction(language),
+                        "Return ONLY the verbatim transcript text with no commentary or quotes.",
+                      ].join(" "),
                     },
                   ],
                 },
@@ -371,9 +438,12 @@ export async function POST(request: NextRequest) {
             timeoutMs,
             model
           );
-          const text = response.text?.trim() ?? "";
-          if (!text) throw new Error(`Empty transcription returned by ${model}`);
-          return text;
+          return assertNativeTranscriptText(
+            response.text,
+            language,
+            model,
+            "transcription"
+          );
         },
       });
       return NextResponse.json({ transcript: data, modelUsed });
@@ -382,6 +452,59 @@ export async function POST(request: NextRequest) {
         { error: "Could not transcribe audio right now. Please try speaking again or load a sample." },
         { status: 502 }
       );
+    }
+  }
+
+  // 1b. Normalize Romanized/transliterated speech recognition text into authentic native script
+  if (body.mode === "normalize-transcript") {
+    const rawTranscript = body.transcript?.trim() ?? "";
+    if (!rawTranscript) {
+      return NextResponse.json(
+        { error: "Transcript text is required for script normalization." },
+        { status: 400 }
+      );
+    }
+    if (language.code === "en") {
+      return NextResponse.json({ transcript: rawTranscript });
+    }
+
+    try {
+      const prompt = [
+        `Convert the following citizen civic complaint into proper ${language.englishName} (${language.nativeName}).`,
+        "The input may be Romanized / Hinglish / transliterated speech-to-text output (for example 'bahut din se hamara ghar ko kachra gaadi nahi aa rahi hai') or from an upstream regional locale.",
+        getNativeScriptInstruction(language),
+        "Preserve the exact spoken meaning, facts, numbers, and natural phrasing without summarizing or translating to another language. Return ONLY the rewritten text with no quotes or commentary.",
+        "",
+        `Input:\n"""${rawTranscript}"""`,
+      ].join("\n");
+
+      const { data, modelUsed } = await executeWithKeyAndModelFallback({
+        apiKeys,
+        modelsOrder: [
+          { model: FALLBACK_MODEL, timeoutMs: FALLBACK_TIMEOUT_MS },
+          { model: PRIMARY_MODEL, timeoutMs: PRIMARY_TIMEOUT_MS },
+        ],
+        run: async (ai, model, timeoutMs) => {
+          const response = await withTimeout(
+            ai.models.generateContent({
+              model,
+              contents: prompt,
+              config: { temperature: 0.1 },
+            }),
+            timeoutMs,
+            model
+          );
+          return assertNativeTranscriptText(
+            response.text,
+            language,
+            model,
+            "normalization"
+          );
+        },
+      });
+      return NextResponse.json({ transcript: data, modelUsed });
+    } catch {
+      return NextResponse.json({ transcript: rawTranscript });
     }
   }
 
@@ -429,9 +552,7 @@ export async function POST(request: NextRequest) {
             timeoutMs,
             model
           );
-          const updated = response.text?.trim() ?? "";
-          if (!updated) throw new Error(`Empty edit returned by ${model}`);
-          return updated;
+          return assertNativeTranscriptText(response.text, language, model, "edit");
         },
       });
       return NextResponse.json({ transcript: data, modelUsed });

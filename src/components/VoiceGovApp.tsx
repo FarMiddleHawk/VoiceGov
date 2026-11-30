@@ -17,6 +17,10 @@ import { Cta, GhostPill, H1, Sub } from "@/components/ui/Controls";
 import { formatWardDisplay, getUiCopy } from "@/lib/i18n";
 import { SUPPORTED_LANGUAGES } from "@/lib/languages";
 import { LanguageOption, LocationInfo, ProcessedGrievance } from "@/lib/types";
+import {
+  needsNativeScriptNormalization,
+  normalizeTranscriptScriptViaApi,
+} from "@/lib/voice-capture";
 
 type Screen = "language" | "map" | "voice";
 
@@ -53,10 +57,19 @@ export function VoiceGovApp() {
     setBusy(true);
     setApiError(null);
     try {
+      let normalizedTranscript = transcript.trim();
+      if (needsNativeScriptNormalization(normalizedTranscript, language.code)) {
+        normalizedTranscript = await normalizeTranscriptScriptViaApi(
+          normalizedTranscript,
+          language
+        );
+        setTranscript(normalizedTranscript);
+      }
+
       const res = await fetch("/api/process-voice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transcript: transcript.trim(), language, location }),
+        body: JSON.stringify({ transcript: normalizedTranscript, language, location }),
       });
       const data = (await res.json()) as {
         grievance?: ProcessedGrievance;
