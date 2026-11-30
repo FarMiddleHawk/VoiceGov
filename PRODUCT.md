@@ -73,7 +73,7 @@ Voice-first intake in the citizen's own language, combined with stand-near-the-i
 - Working prototype in `src/`; earlier single-file version in `VoiceGov.jsx`.
 - Language list: `src/lib/languages.ts`. City and authority data: `src/lib/municipalities.ts`.
 
-**Absent; do not fabricate:** user testimonials, pilot results, usage numbers, municipal partnerships or endorsements, government affiliation, resolved-complaint statistics. The deck itself marks its market figures as "to verify before launch".
+**Absent; do not fabricate:** user testimonials, pilot results, usage numbers, municipal partnerships or endorsements, government affiliation, resolved-complaint statistics. The deck uses India's 2025 urban population (~522 million; World Bank indicator `SP.URB.TOTL`) only as a broad audience ceiling; reachable grievance-app users and city-level demand remain unvalidated.
 
 ## Product Principles
 

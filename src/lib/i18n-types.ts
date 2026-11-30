@@ -96,14 +96,14 @@ export interface UiStringMap {
   submitGrievanceCta: string;
   backBtn: string;
   editComplaintBtn: string;
-  submittedTitle: string;
-  officialTicketBadge: string;
+  receiptTitle: string;
+  prototypeTicketBadge: string;
   ticketIdKey: string;
   categoryKey: string;
   wardAndBodyKey: string;
   summaryKey: string;
-  filedKey: string;
-  registeredBadge: string;
+  generatedKey: string;
+  prototypeStatus: string;
   copyReceiptBtn: string;
   printReceiptBtn: string;
   copiedMsg: string;
