@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { getUiCopy } from "@/lib/i18n";
+import { formatWardDisplay, getUiCopy } from "@/lib/i18n";
 import {
   buildManualLocation,
   FALLBACK_CITY_PRESETS,
@@ -206,7 +206,7 @@ export function LocationDetector({
               >
                 {activePreset.wards.map((wardName) => (
                   <option key={wardName} value={wardName}>
-                    {wardName}
+                    {formatWardDisplay(wardName, languageCode)}
                   </option>
                 ))}
               </select>

@@ -233,6 +233,9 @@ export function resolveLocalAuthority(params: {
 export interface NominatimReverseResponse {
   display_name?: string;
   address?: {
+    road?: string;
+    residential?: string;
+    hamlet?: string;
     suburb?: string;
     neighbourhood?: string;
     quarter?: string;
@@ -328,8 +331,11 @@ export function buildLocationFromNominatim(
     addr.neighbourhood,
     addr.quarter,
     addr.suburb,
+    addr.residential,
+    addr.hamlet,
     addr.city_district,
     addr.village,
+    addr.road,
   ].filter((v): v is string => Boolean(v && v.trim()));
 
   let detectedWardLabel: string | null = null;
@@ -351,9 +357,14 @@ export function buildLocationFromNominatim(
     }
   }
 
-  // Prefer the richest non-pure-ward locality name (e.g., suburb/neighbourhood/village)
+  const isBareNumberedRegion = (p: string) =>
+    /^(?:ward|division|circle|prabhag|zone)\s*(?:no\.?|number|#|-)?\s*[a-z0-9/]+$/i.test(
+      p.trim()
+    );
+
+  // Prefer the richest non-bare-number locality name (e.g., suburb/neighbourhood/village/road)
   const locality =
-    rawParts.find((p) => !/^(?:ward|division|circle|prabhag)\s*(?:no\.?|#)?\s*[a-z0-9/]+$/i.test(p.trim())) ||
+    rawParts.find((p) => !isBareNumberedRegion(p)) ||
     rawParts[0] ||
     city;
 
@@ -378,7 +389,13 @@ export function buildLocationFromNominatim(
     .replace(/\b(?:ward|division|circle|prabhag)\s*(?:no\.?|number|#|-)?\s*[a-z0-9/]+\s*[-–,]?\s*/i, "")
     .trim();
 
-  const effectiveName = cleanLocality || addr.suburb || addr.city_district || addr.county || city;
+  const effectiveName =
+    (cleanLocality && !isBareNumberedRegion(cleanLocality) ? cleanLocality : "") ||
+    addr.suburb ||
+    addr.road ||
+    addr.city_district ||
+    addr.county ||
+    city;
   const ward =
     effectiveName && effectiveName.toLowerCase() !== detectedWardLabel.toLowerCase()
       ? `${detectedWardLabel} - ${effectiveName}`
