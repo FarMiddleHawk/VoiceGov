@@ -49,12 +49,16 @@ export function VoiceIntake({
 
   const rec = useRef<any>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const warmStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const baseRef = useRef("");
   const transcriptRef = useRef(transcript);
   const editModeRef = useRef(false);
+  const startingMicRef = useRef(false);
+  const startupTimerRef = useRef<number | null>(null);
+  const userCancelledStartRef = useRef(false);
 
+  const [startingMic, setStartingMic] = useState(false);
   const [listening, setListening] = useState(false);
   const [recordingMode, setRecordingMode] = useState<"speech" | "audio" | null>(
     null
@@ -65,6 +69,32 @@ export function VoiceIntake({
   const [msg, setMsg] = useState("");
   const [preferAudioFallback, setPreferAudioFallback] = useState(false);
 
+  function clearStartupTimer() {
+    if (startupTimerRef.current !== null) {
+      window.clearTimeout(startupTimerRef.current);
+      startupTimerRef.current = null;
+    }
+  }
+
+  function setStreamTracksEnabled(stream: MediaStream | null, enabled: boolean) {
+    stream?.getAudioTracks().forEach((t) => {
+      t.enabled = enabled;
+    });
+  }
+
+  async function ensureWarmStream(): Promise<MediaStream | null> {
+    const existing = warmStreamRef.current;
+    if (existing && existing.getAudioTracks().some((t) => t.readyState === "live")) {
+      return existing;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      return null;
+    }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    warmStreamRef.current = stream;
+    return stream;
+  }
+
   useEffect(() => {
     transcriptRef.current = transcript;
   }, [transcript]);
@@ -74,12 +104,38 @@ export function VoiceIntake({
   }, [voiceEditMode]);
 
   useEffect(() => {
+    let cancelled = false;
+    async function prewarmIfGranted() {
+      try {
+        if (!navigator.permissions?.query || !navigator.mediaDevices?.getUserMedia) {
+          return;
+        }
+        const status = await navigator.permissions.query({
+          name: "microphone" as PermissionName,
+        });
+        if (cancelled || status.state !== "granted") return;
+        const stream = await ensureWarmStream();
+        if (cancelled) {
+          stream?.getTracks().forEach((t) => t.stop());
+          if (warmStreamRef.current === stream) warmStreamRef.current = null;
+          return;
+        }
+        setStreamTracksEnabled(stream, false);
+      } catch {
+        // Older browsers may reject permissions.query("microphone"); warm on first click instead.
+      }
+    }
+    void prewarmIfGranted();
+
     return () => {
+      cancelled = true;
+      clearStartupTimer();
       rec.current?.abort?.();
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         recorderRef.current.stop();
       }
-      streamRef.current?.getTracks().forEach((t) => t.stop());
+      warmStreamRef.current?.getTracks().forEach((t) => t.stop());
+      warmStreamRef.current = null;
       stopSpeaking();
     };
   }, []);
@@ -158,16 +214,31 @@ export function VoiceIntake({
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined"
     ) {
+      setStartingMic(false);
+      startingMicRef.current = false;
       setListening(false);
       setRecordingMode(null);
       setMsg(reasonMessage || c.speechBrowserUnsupported);
       return;
     }
 
+    setStartingMic(true);
+    startingMicRef.current = true;
+
     try {
       stopSpeaking();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
+      const stream = await ensureWarmStream();
+      if (!stream || userCancelledStartRef.current) {
+        setStreamTracksEnabled(warmStreamRef.current, false);
+        setStartingMic(false);
+        startingMicRef.current = false;
+        setListening(false);
+        setRecordingMode(null);
+        if (!stream) setMsg(reasonMessage || c.speechBrowserUnsupported);
+        return;
+      }
+
+      setStreamTracksEnabled(stream, true);
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
@@ -185,9 +256,18 @@ export function VoiceIntake({
         if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
       };
 
+      recorder.onstart = () => {
+        setStartingMic(false);
+        startingMicRef.current = false;
+        setRecordingMode("audio");
+        setListening(true);
+        setMsg(reasonMessage || c.recordingAudioMsg(language));
+      };
+
       recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
+        setStreamTracksEnabled(stream, false);
+        setStartingMic(false);
+        startingMicRef.current = false;
         setListening(false);
         setRecordingMode(null);
 
@@ -229,11 +309,11 @@ export function VoiceIntake({
       };
 
       recorderRef.current = recorder;
-      recorder.start();
-      setRecordingMode("audio");
-      setListening(true);
-      setMsg(reasonMessage || c.recordingAudioMsg(language));
+      recorder.start(100);
     } catch {
+      setStreamTracksEnabled(warmStreamRef.current, false);
+      setStartingMic(false);
+      startingMicRef.current = false;
       setListening(false);
       setRecordingMode(null);
       setMsg(c.micBlockedMsg);
@@ -241,27 +321,45 @@ export function VoiceIntake({
   }
 
   function stopCurrentCapture() {
-    if (recordingMode === "audio") {
+    const cancelledDuringStartup = startingMicRef.current && !listening;
+    userCancelledStartRef.current = cancelledDuringStartup;
+    clearStartupTimer();
+    setStartingMic(false);
+    startingMicRef.current = false;
+
+    if (recordingMode === "audio" || recorderRef.current?.state === "recording") {
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
         recorderRef.current.stop();
       }
       return;
     }
-    rec.current?.stop();
+    try {
+      if (cancelledDuringStartup) {
+        rec.current?.abort?.();
+      } else {
+        rec.current?.stop?.();
+      }
+    } catch {
+      // Ignore stop errors if still initializing
+    }
     setListening(false);
     setRecordingMode(null);
   }
 
   function startCapture(forEdit = false) {
     if (busyVoice) return;
-    if (listening) {
+    if (listening || startingMicRef.current) {
       stopCurrentCapture();
       return;
     }
 
     stopSpeaking();
+    userCancelledStartRef.current = false;
     setVoiceEditMode(forEdit);
     editModeRef.current = forEdit;
+    setStartingMic(true);
+    startingMicRef.current = true;
+    setMsg("");
 
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor || preferAudioFallback) {
@@ -276,10 +374,38 @@ export function VoiceIntake({
     baseRef.current = transcript ? `${transcript.trim()} ` : "";
 
     let switchedToAudio = false;
+    let didStartCapture = false;
     let capturedSpeech = "";
     let capturedEditSpeech = "";
 
+    const markCaptureStarted = () => {
+      if (didStartCapture || switchedToAudio || userCancelledStartRef.current) return;
+      didStartCapture = true;
+      clearStartupTimer();
+      setStartingMic(false);
+      startingMicRef.current = false;
+      setRecordingMode("speech");
+      setListening(true);
+      setMsg("");
+    };
+
+    const switchToAudioFallback = (notice?: string) => {
+      if (switchedToAudio || userCancelledStartRef.current) return;
+      switchedToAudio = true;
+      clearStartupTimer();
+      setPreferAudioFallback(true);
+      try {
+        r.abort();
+      } catch {
+        // Ignore abort errors
+      }
+      void startAudioFallback(notice);
+    };
+
+    r.onaudiostart = markCaptureStarted;
+
     r.onresult = (e: any) => {
+      markCaptureStarted();
       let t = "";
       for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
       if (forEdit) {
@@ -292,20 +418,21 @@ export function VoiceIntake({
 
     r.onerror = (e: any) => {
       const c = copyRef.current;
-      if (e.error === "network" || e.error === "service-not-allowed") {
-        switchedToAudio = true;
-        setPreferAudioFallback(true);
-        try {
-          r.abort();
-        } catch {
-          // Ignore abort errors
-        }
-        void startAudioFallback(c.switchedToAudioMsg);
+      clearStartupTimer();
+      if (
+        e.error === "network" ||
+        e.error === "service-not-allowed" ||
+        e.error === "audio-capture"
+      ) {
+        switchToAudioFallback(c.switchedToAudioMsg);
         return;
       }
 
+      setStartingMic(false);
+      startingMicRef.current = false;
       setListening(false);
       setRecordingMode(null);
+      if (userCancelledStartRef.current && e.error === "aborted") return;
       setMsg(
         e.error === "not-allowed"
           ? c.micBlockedMsg
@@ -316,7 +443,10 @@ export function VoiceIntake({
     };
 
     r.onend = () => {
+      clearStartupTimer();
       if (switchedToAudio) return;
+      setStartingMic(false);
+      startingMicRef.current = false;
       setListening(false);
       setRecordingMode(null);
       if (forEdit && capturedEditSpeech) {
@@ -336,13 +466,16 @@ export function VoiceIntake({
     };
 
     try {
-      r.start();
       rec.current = r;
-      setRecordingMode("speech");
-      setListening(true);
-      setMsg("");
+      r.start();
+      // If Web Speech API hasn't begun capturing audio within 900ms, fail over to pre-warmed MediaRecorder.
+      startupTimerRef.current = window.setTimeout(() => {
+        if (!didStartCapture && !switchedToAudio && !userCancelledStartRef.current) {
+          switchToAudioFallback(copyRef.current.switchedToAudioMsg);
+        }
+      }, 900);
     } catch {
-      void startAudioFallback();
+      switchToAudioFallback();
     }
   }
 
@@ -371,6 +504,7 @@ export function VoiceIntake({
   const ready =
     transcript.trim().length >= 5 &&
     Boolean(location) &&
+    !startingMic &&
     !listening &&
     !busyVoice;
 
@@ -410,7 +544,7 @@ export function VoiceIntake({
           ariaLabel={
             busyVoice
               ? copy.micTranscribingAria
-              : listening
+              : startingMic || listening
                 ? copy.micStopAria
                 : copy.micStartAria
           }
@@ -459,13 +593,15 @@ export function VoiceIntake({
               ? voiceEditMode
                 ? copy.applyingVoiceEditStatus
                 : copy.transcribingStatus
-              : listening
-                ? recordingMode === "audio"
-                  ? copy.recordingAudioStatus
-                  : copy.listeningStatus
-                : voiceEditMode
-                  ? copy.complaintEditModeBanner
-                  : copy.tapToSpeakStatus(language)}
+              : startingMic
+                ? copy.pleaseWaitCta
+                : listening
+                  ? recordingMode === "audio"
+                    ? copy.recordingAudioStatus
+                    : copy.listeningStatus
+                  : voiceEditMode
+                    ? copy.complaintEditModeBanner
+                    : copy.tapToSpeakStatus(language)}
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-2">
