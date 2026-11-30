@@ -30,8 +30,6 @@ interface Props {
   onSubmitComplaint: () => Promise<void>;
   isSubmitting: boolean;
   apiError: string | null;
-  voiceAuto: boolean;
-  onToggleVoiceAuto: () => void;
 }
 
 export function VoiceIntake({
@@ -42,8 +40,6 @@ export function VoiceIntake({
   onSubmitComplaint,
   isSubmitting,
   apiError,
-  voiceAuto,
-  onToggleVoiceAuto,
 }: Props) {
   const copy = getUiCopy(language.code);
   const copyRef = useRef(copy);
@@ -76,12 +72,6 @@ export function VoiceIntake({
   }, [voiceEditMode]);
 
   useEffect(() => {
-    if (voiceAuto && !transcript) {
-      speakText(copyRef.current.describeSub(language), language.speechLocale, {
-        onStart: () => setSpeaking(true),
-        onEnd: () => setSpeaking(false),
-      });
-    }
     return () => {
       rec.current?.abort?.();
       if (recorderRef.current && recorderRef.current.state !== "inactive") {
@@ -90,7 +80,6 @@ export function VoiceIntake({
       streamRef.current?.getTracks().forEach((t) => t.stop());
       stopSpeaking();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function applyVoiceEdit(payload: {
@@ -133,12 +122,6 @@ export function VoiceIntake({
       onTranscriptChange(data.transcript);
       setVoiceEditMode(false);
       setMsg(c.voiceEditAppliedMsg);
-      if (voiceAuto) {
-        speakText(data.transcript, language.speechLocale, {
-          onStart: () => setSpeaking(true),
-          onEnd: () => setSpeaking(false),
-        });
-      }
     } catch (err) {
       setMsg(
         err instanceof Error && err.name !== "AbortError"
@@ -217,12 +200,6 @@ export function VoiceIntake({
           const updated = prefix ? `${prefix} ${text}` : text;
           onTranscriptChange(updated);
           setMsg(cInner.transcribedDoneMsg);
-          if (voiceAuto) {
-            speakText(updated, language.speechLocale, {
-              onStart: () => setSpeaking(true),
-              onEnd: () => setSpeaking(false),
-            });
-          }
         } catch (err) {
           setMsg(
             err instanceof Error && err.name !== "AbortError"
@@ -349,12 +326,6 @@ export function VoiceIntake({
     setVoiceEditMode(false);
     onTranscriptChange(language.sampleComplaint);
     setMsg(copy.loadedSampleMsg(language));
-    if (voiceAuto) {
-      speakText(language.sampleComplaint, language.speechLocale, {
-        onStart: () => setSpeaking(true),
-        onEnd: () => setSpeaking(false),
-      });
-    }
   }
 
   function readAloud() {
@@ -380,18 +351,9 @@ export function VoiceIntake({
 
   return (
     <section aria-labelledby="voice-h" className="ff-screen-in space-y-5">
-      <div id="voice-h" className="flex items-start justify-between gap-3">
-        <div>
-          <H1>{copy.describeTitle}</H1>
-          <Sub>{copy.describeSub(language)}</Sub>
-        </div>
-        <GlassChip
-          active={voiceAuto}
-          onClick={onToggleVoiceAuto}
-          contentClassName="px-3 py-1.5 text-[12px] min-h-[36px] flex items-center whitespace-nowrap"
-        >
-          {voiceAuto ? copy.voiceAutoOnChip : copy.voiceAutoOffChip}
-        </GlassChip>
+      <div id="voice-h">
+        <H1>{copy.describeTitle}</H1>
+        <Sub>{copy.describeSub(language)}</Sub>
       </div>
 
       <GlassCard

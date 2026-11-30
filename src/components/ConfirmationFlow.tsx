@@ -20,8 +20,6 @@ interface Props {
   grievance: ProcessedGrievance;
   onEditComplaint: () => void;
   onResetAll: () => void;
-  voiceAuto: boolean;
-  onToggleVoiceAuto: () => void;
 }
 
 const Row = ({ k, v }: { k: string; v: string }) => (
@@ -41,12 +39,8 @@ export function ConfirmationFlow({
   grievance,
   onEditComplaint,
   onResetAll,
-  voiceAuto,
-  onToggleVoiceAuto,
 }: Props) {
   const copy = getUiCopy(language.code);
-  const copyRef = useRef(copy);
-  copyRef.current = copy;
 
   const [step, setStep] = useState(1);
   const [ticket, setTicket] = useState<{ id: string; at: string } | null>(null);
@@ -101,36 +95,9 @@ export function ConfirmationFlow({
     headingRef.current?.focus();
     stopSpeaking();
 
-    if (voiceAuto && !ticket) {
-      const promptText =
-        step === 1
-          ? copyRef.current.step1Speech(
-              displayCategory,
-              grievance.confirmationPromptInUserLanguage
-            )
-          : step === 2
-            ? copyRef.current.step2Speech(
-                displayWard,
-                location.authority,
-                displayDepartment
-              )
-            : copyRef.current.step3Speech(
-                displayCategory,
-                displaySummary,
-                displayWard,
-                location.authority
-              );
-
-      speakText(promptText, language.speechLocale, {
-        onStart: () => setSpeaking(true),
-        onEnd: () => setSpeaking(false),
-      });
-    }
-
     return () => {
       stopSpeaking();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, ticket]);
 
   async function copyReceipt() {
@@ -217,33 +184,24 @@ export function ConfirmationFlow({
       aria-label={copy.stepOf3(step)}
       className="ff-screen-in space-y-5"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex-1">
-          <div className="text-[13px] font-bold text-[#17181a]/70">
-            {copy.stepOf3(step)}
-          </div>
-          <div className="mt-2 flex gap-1.5" aria-hidden="true">
-            {[1, 2, 3].map((n) => (
-              <div
-                key={n}
-                className="h-2 flex-1 rounded-full"
-                style={{
-                  background:
-                    n <= step
-                      ? "linear-gradient(90deg, #2fd88a, #b5ea5e)"
-                      : "rgba(23,24,26,0.12)",
-                }}
-              />
-            ))}
-          </div>
+      <div>
+        <div className="text-[13px] font-bold text-[#17181a]/70">
+          {copy.stepOf3(step)}
         </div>
-        <GlassChip
-          active={voiceAuto}
-          onClick={onToggleVoiceAuto}
-          contentClassName="px-3 py-1.5 text-[12px] min-h-[36px] flex items-center whitespace-nowrap"
-        >
-          {voiceAuto ? copy.voiceAutoOnChip : copy.voiceAutoOffChip}
-        </GlassChip>
+        <div className="mt-2 flex gap-1.5" aria-hidden="true">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-2 flex-1 rounded-full"
+              style={{
+                background:
+                  n <= step
+                    ? "linear-gradient(90deg, #2fd88a, #b5ea5e)"
+                    : "rgba(23,24,26,0.12)",
+              }}
+            />
+          ))}
+        </div>
       </div>
 
       <GlassCard radius={36} contentClassName="p-5">
