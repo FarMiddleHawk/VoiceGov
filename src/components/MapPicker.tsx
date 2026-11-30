@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatWardDisplay, getUiCopy } from "@/lib/i18n";
+import { buildManualLocation, FALLBACK_CITY_PRESETS } from "@/lib/municipalities";
 import { LocationInfo } from "@/lib/types";
-import { GlassCard, LimeBadge } from "@/components/ui/glass";
+import { GlassCard, GlassChip, LimeBadge } from "@/components/ui/glass";
 import { GhostPill, GlassNotice } from "@/components/ui/Controls";
 
 /* Leaflet + OpenStreetMap tiles: works with no API key. Live GPS via watchPosition; tap map to move pin. */
@@ -163,6 +164,42 @@ export function MapPicker({
     };
   }, [gpsMsg, resolve]);
 
+  const selectPresetPin = (presetIndex: number) => {
+    const preset = FALLBACK_CITY_PRESETS[presetIndex];
+    if (!preset) return;
+    setFollow(false);
+    const p: [number, number] = [preset.lat, preset.lon];
+    if (map.current && pin.current) {
+      pin.current.setLatLng(p).addTo(map.current);
+      map.current.setView(p, 15);
+    }
+    onLocationChange(
+      buildManualLocation({
+        city: preset.city,
+        ward: preset.wards[0],
+        state: preset.state,
+        latitude: preset.lat,
+        longitude: preset.lon,
+      })
+    );
+    setStatus("");
+  };
+
+  const splitWard = (loc: LocationInfo) => {
+    const raw = loc.ward || "";
+    const idx = raw.indexOf(" - ");
+    const num = loc.wardNumber || (idx > 0 ? raw.slice(0, idx).trim() : raw);
+    const name =
+      loc.wardName ||
+      (idx > 0 ? raw.slice(idx + 3).trim() : loc.locality || loc.city);
+    return {
+      wardNumber: formatWardDisplay(num, languageCode),
+      wardName: name && name !== num ? name : loc.city,
+    };
+  };
+
+  const wardParts = location ? splitWard(location) : null;
+
   return (
     <div className="space-y-3">
       <div className="overflow-hidden rounded-[32px] border border-white/80 shadow-[0_0_0_1px_rgba(70,60,45,0.05),0_18px_40px_-8px_rgba(70,60,45,0.18)]">
@@ -187,21 +224,41 @@ export function MapPicker({
       >
         {following ? copy.followingLiveGps : copy.useLiveLocation}
       </GhostPill>
+      <div className="flex flex-wrap gap-2">
+        {[0, 3, 1, 2].map((idx) => {
+          const preset = FALLBACK_CITY_PRESETS[idx];
+          if (!preset) return null;
+          const active = location?.city === preset.city;
+          return (
+            <GlassChip
+              key={preset.id}
+              active={active}
+              onClick={() => selectPresetPin(idx)}
+              contentClassName="px-3.5 py-2 text-[12px] min-h-[38px] flex items-center text-[#17181a]"
+            >
+              {preset.city}
+            </GlassChip>
+          );
+        })}
+      </div>
       {status && <GlassNotice>{status}</GlassNotice>}
-      {location && (
+      {location && wardParts && (
         <GlassCard
           radius={28}
           contentClassName="p-4"
           aria-label={copy.detectedWardBadge}
         >
-          <LimeBadge>{copy.detectedWardBadge}</LimeBadge>
-          <p className="mt-2.5 text-[18px] font-bold tracking-[-0.01em] text-[#17181a]">
-            {formatWardDisplay(location.ward, languageCode)}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <LimeBadge>{copy.detectedWardBadge}</LimeBadge>
+            <LimeBadge>{wardParts.wardNumber}</LimeBadge>
+          </div>
+          <p className="mt-2.5 text-[20px] font-extrabold tracking-[-0.015em] text-[#17181a]">
+            {wardParts.wardNumber} — {wardParts.wardName}
           </p>
-          <p className="text-[14px] font-medium text-[#17181a]/80">
-            {location.authority}
+          <p className="mt-0.5 text-[14px] font-semibold text-[#17181a]/85">
+            {location.city}, {location.state} · {location.authority}
           </p>
-          <p className="mt-0.5 text-[12px] text-[#17181a]/70">
+          <p className="mt-1 text-[12px] text-[#17181a]/70">
             {location.formattedAddress}
           </p>
         </GlassCard>

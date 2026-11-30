@@ -52,9 +52,53 @@ async function nominatimReverse(lat: number, lon: number): Promise<NominatimReve
   u.searchParams.set("zoom", "18");
   const res = await fetch(u.toString(), {
     headers: { "User-Agent": "VoiceGov-Civic-India/1.0 (civic-grievance-routing)", "Accept-Language": "en" },
+    signal: AbortSignal.timeout(5000),
     cache: "no-store",
   });
   return res.ok ? ((await res.json()) as NominatimReverseResponse) : null;
+}
+
+interface BigDataCloudResponse {
+  city?: string;
+  locality?: string;
+  principalSubdivision?: string;
+  postcode?: string;
+  localityInfo?: {
+    administrative?: Array<{ name?: string; order?: number; adminLevel?: number }>;
+  };
+}
+
+async function bigDataCloudReverse(lat: number, lon: number): Promise<NominatimReverseResponse | null> {
+  const u = new URL("https://api.bigdatacloud.net/data/reverse-geocode-client");
+  u.searchParams.set("latitude", String(lat));
+  u.searchParams.set("longitude", String(lon));
+  u.searchParams.set("localityLanguage", "en");
+  const res = await fetch(u.toString(), {
+    signal: AbortSignal.timeout(5000),
+    cache: "no-store",
+  });
+  if (!res.ok) return null;
+  const d = (await res.json()) as BigDataCloudResponse;
+  const adminNames = (d.localityInfo?.administrative ?? [])
+    .map((a) => a.name)
+    .filter((n): n is string => Boolean(n));
+  const wardMatch = adminNames.find((n) => /\b(ward|zone|division|circle)\b/i.test(n));
+  const city = d.city || d.locality || adminNames[adminNames.length - 1];
+  const locality = d.locality || adminNames[0] || city;
+  if (!city && !locality) return null;
+  return {
+    display_name: [wardMatch, locality, city, d.principalSubdivision, "India"]
+      .filter(Boolean)
+      .join(", "),
+    address: {
+      ward: wardMatch,
+      suburb: locality,
+      city,
+      state: d.principalSubdivision,
+      postcode: d.postcode,
+      country_code: "in",
+    },
+  };
 }
 
 export async function GET(request: NextRequest) {
@@ -71,7 +115,7 @@ export async function GET(request: NextRequest) {
       nominatimReverse(lat, lon).catch(() => null),
     ]);
 
-    const data: NominatimReverseResponse | null = googleData
+    let data: NominatimReverseResponse | null = googleData
       ? {
           display_name: googleData.display_name || osmData?.display_name,
           address: {
@@ -83,6 +127,10 @@ export async function GET(request: NextRequest) {
           },
         }
       : osmData;
+
+    if (!data) {
+      data = await bigDataCloudReverse(lat, lon).catch(() => null);
+    }
 
     if (!data) {
       return NextResponse.json(

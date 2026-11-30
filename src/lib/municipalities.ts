@@ -122,6 +122,8 @@ export interface FallbackCityPreset {
   id: string;
   city: string;
   state: string;
+  lat: number;
+  lon: number;
   wards: string[];
 }
 
@@ -130,60 +132,80 @@ export const FALLBACK_CITY_PRESETS: FallbackCityPreset[] = [
     id: "bengaluru",
     city: "Bengaluru",
     state: "Karnataka",
+    lat: 12.9716,
+    lon: 77.5946,
     wards: CITY_AUTHORITY_MAP.bengaluru.sampleWards,
   },
   {
     id: "mumbai",
     city: "Mumbai",
     state: "Maharashtra",
+    lat: 19.076,
+    lon: 72.8777,
     wards: CITY_AUTHORITY_MAP.mumbai.sampleWards,
   },
   {
     id: "delhi",
     city: "Delhi",
     state: "Delhi",
+    lat: 28.6139,
+    lon: 77.209,
     wards: CITY_AUTHORITY_MAP.delhi.sampleWards,
   },
   {
     id: "chennai",
     city: "Chennai",
     state: "Tamil Nadu",
+    lat: 13.0418,
+    lon: 80.2341,
     wards: CITY_AUTHORITY_MAP.chennai.sampleWards,
   },
   {
     id: "hyderabad",
     city: "Hyderabad",
     state: "Telangana",
+    lat: 17.385,
+    lon: 78.4867,
     wards: CITY_AUTHORITY_MAP.hyderabad.sampleWards,
   },
   {
     id: "pune",
     city: "Pune",
     state: "Maharashtra",
+    lat: 18.5204,
+    lon: 73.8567,
     wards: CITY_AUTHORITY_MAP.pune.sampleWards,
   },
   {
     id: "kolkata",
     city: "Kolkata",
     state: "West Bengal",
+    lat: 22.5726,
+    lon: 88.3639,
     wards: CITY_AUTHORITY_MAP.kolkata.sampleWards,
   },
   {
     id: "ahmedabad",
     city: "Ahmedabad",
     state: "Gujarat",
+    lat: 23.0225,
+    lon: 72.5714,
     wards: CITY_AUTHORITY_MAP.ahmedabad.sampleWards,
   },
   {
     id: "kochi",
     city: "Kochi",
     state: "Kerala",
+    lat: 9.9312,
+    lon: 76.2673,
     wards: CITY_AUTHORITY_MAP.kochi.sampleWards,
   },
   {
     id: "guwahati",
     city: "Guwahati",
     state: "Assam",
+    lat: 26.1445,
+    lon: 91.7362,
     wards: CITY_AUTHORITY_MAP.guwahati.sampleWards,
   },
 ];
@@ -369,12 +391,19 @@ export function buildLocationFromNominatim(
     city;
 
   if (!detectedWardLabel) {
-    const locKey = locality.trim().toLowerCase();
-    for (const [knownName, wardNum] of Object.entries(KNOWN_LOCALITY_WARDS)) {
-      if (locKey === knownName || locKey.includes(knownName)) {
-        detectedWardLabel = wardNum;
-        break;
+    const searchCandidates = [
+      ...rawParts.map((p) => p.trim().toLowerCase()),
+      (data.display_name || "").toLowerCase(),
+    ];
+    for (const candidate of searchCandidates) {
+      if (!candidate) continue;
+      for (const [knownName, wardNum] of Object.entries(KNOWN_LOCALITY_WARDS)) {
+        if (candidate === knownName || candidate.includes(knownName)) {
+          detectedWardLabel = wardNum;
+          break;
+        }
       }
+      if (detectedWardLabel) break;
     }
   }
 
@@ -396,10 +425,13 @@ export function buildLocationFromNominatim(
     addr.city_district ||
     addr.county ||
     city;
-  const ward =
+
+  const wardName =
     effectiveName && effectiveName.toLowerCase() !== detectedWardLabel.toLowerCase()
-      ? `${detectedWardLabel} - ${effectiveName}`
-      : `${detectedWardLabel} - ${city}`;
+      ? effectiveName
+      : city;
+  const wardNumber = detectedWardLabel;
+  const ward = `${wardNumber} - ${wardName}`;
 
   const state = addr.state || "India";
   const { authority, authorityShort, authorityLevel } = resolveLocalAuthority({
@@ -412,7 +444,9 @@ export function buildLocationFromNominatim(
     source: "gps",
     city,
     ward,
-    locality: cleanLocality || locality,
+    wardNumber,
+    wardName,
+    locality: wardName,
     state,
     authority,
     authorityShort,
@@ -427,6 +461,8 @@ export function buildManualLocation(params: {
   city: string;
   ward: string;
   state: string;
+  latitude?: number;
+  longitude?: number;
 }): LocationInfo {
   const city = params.city.trim();
   const rawWard = params.ward.trim();
@@ -435,6 +471,11 @@ export function buildManualLocation(params: {
   const ward = hasWardNumber
     ? rawWard
     : `${deriveFallbackWardNumber(`${city}:${rawWard}`)} - ${rawWard}`;
+
+  const splitIdx = ward.indexOf(" - ");
+  const wardNumber = splitIdx > 0 ? ward.slice(0, splitIdx).trim() : ward;
+  const wardName = splitIdx > 0 ? ward.slice(splitIdx + 3).trim() : rawWard;
+
   const { authority, authorityShort, authorityLevel } = resolveLocalAuthority({
     city,
     state,
@@ -444,11 +485,15 @@ export function buildManualLocation(params: {
     source: "manual",
     city,
     ward,
-    locality: rawWard,
+    wardNumber,
+    wardName,
+    locality: wardName,
     state,
     authority,
     authorityShort,
     authorityLevel,
     formattedAddress: `${ward}, ${city}, ${state}`,
+    latitude: params.latitude,
+    longitude: params.longitude,
   };
 }

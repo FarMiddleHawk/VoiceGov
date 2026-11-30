@@ -12,6 +12,8 @@ export interface LocationInfo {
   source: "gps" | "manual";
   city: string;
   ward: string;
+  wardNumber?: string;
+  wardName?: string;
   locality: string;
   state: string;
   authority: string;

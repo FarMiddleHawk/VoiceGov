@@ -127,12 +127,6 @@ export function VoiceGovApp() {
                 location={location}
                 transcript={transcript}
                 grievance={grievance}
-                onGrievanceChange={(updated) => {
-                  setGrievance(updated);
-                  if (updated.ward && updated.ward !== location.ward) {
-                    setLocation({ ...location, ward: updated.ward });
-                  }
-                }}
                 onEditComplaint={() => setGrievance(null)}
                 onResetAll={() => {
                   setTranscript("");
