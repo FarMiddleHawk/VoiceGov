@@ -3,6 +3,10 @@
 import { useState } from "react";
 import { formatWardDisplay, getUiCopy } from "@/lib/i18n";
 import {
+  fetchIpFallbackLocation,
+  getBrowserPositionWithCoarseFallback,
+} from "@/lib/geo-client";
+import {
   buildManualLocation,
   FALLBACK_CITY_PRESETS,
 } from "@/lib/municipalities";
@@ -51,16 +55,23 @@ export function LocationDetector({
     }
   }
 
-  function handleDetectGps() {
+  async function handleDetectGps() {
     setErrorMessage(null);
 
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
-      setErrorMessage(copy.gpsUnavailable);
+      setIsDetecting(true);
+      const ipLoc = await fetchIpFallbackLocation();
+      setIsDetecting(false);
+      if (ipLoc) {
+        onLocationChange(ipLoc);
+      } else {
+        setErrorMessage(copy.gpsUnavailable);
+      }
       return;
     }
 
     setIsDetecting(true);
-    navigator.geolocation.getCurrentPosition(
+    getBrowserPositionWithCoarseFallback(
       async (position) => {
         try {
           const { latitude, longitude } = position.coords;
@@ -87,15 +98,22 @@ export function LocationDetector({
           setIsDetecting(false);
         }
       },
-      (geoError) => {
+      async (geoError) => {
+        if (geoError.code !== geoError.PERMISSION_DENIED) {
+          const ipLoc = await fetchIpFallbackLocation();
+          if (ipLoc) {
+            setIsDetecting(false);
+            onLocationChange(ipLoc);
+            return;
+          }
+        }
         setIsDetecting(false);
         setErrorMessage(
           geoError.code === geoError.PERMISSION_DENIED
             ? copy.gpsPermissionOff
             : copy.gpsNoFix
         );
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      }
     );
   }
 

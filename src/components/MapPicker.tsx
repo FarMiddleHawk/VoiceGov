@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatWardDisplay, getUiCopy } from "@/lib/i18n";
+import {
+  fetchIpFallbackLocation,
+  getBrowserPositionWithCoarseFallback,
+} from "@/lib/geo-client";
 import { buildManualLocation, FALLBACK_CITY_PRESETS } from "@/lib/municipalities";
 import { LocationInfo } from "@/lib/types";
 import { GlassCard, GlassChip, LimeBadge } from "@/components/ui/glass";
@@ -50,6 +54,8 @@ export function MapPicker({
   const copy = getUiCopy(languageCode);
   const copyRef = useRef(copy);
   copyRef.current = copy;
+  const onLocationChangeRef = useRef(onLocationChange);
+  onLocationChangeRef.current = onLocationChange;
 
   const el = useRef<HTMLDivElement>(null);
   const pin = useRef<any>(null);
@@ -67,38 +73,56 @@ export function MapPicker({
     return err.code === 1 ? c.gpsPermissionOff : c.gpsNoFix;
   }, []);
 
-  const resolve = useCallback(
-    async (p: [number, number]) => {
-      last.current = p;
-      setStatus(copyRef.current.detectingWard);
-      try {
-        const res = await fetch(`/api/reverse-geocode?lat=${p[0]}&lon=${p[1]}`);
-        const j = (await res.json()) as {
-          location?: LocationInfo;
-          error?: string;
-        };
-        if (!res.ok || !j.location) throw new Error(j.error);
-        onLocationChange(j.location);
-        setStatus("");
-      } catch (e) {
-        setStatus(
-          e instanceof Error && e.message
-            ? e.message
-            : copyRef.current.couldNotDetectWard
-        );
-      }
-    },
-    [onLocationChange]
-  );
+  const resolve = useCallback(async (p: [number, number]) => {
+    last.current = p;
+    setStatus(copyRef.current.detectingWard);
+    try {
+      const res = await fetch(`/api/reverse-geocode?lat=${p[0]}&lon=${p[1]}`);
+      const j = (await res.json()) as {
+        location?: LocationInfo;
+        error?: string;
+      };
+      if (!res.ok || !j.location) throw new Error(j.error);
+      onLocationChangeRef.current(j.location);
+      setStatus("");
+    } catch (e) {
+      setStatus(
+        e instanceof Error && e.message
+          ? e.message
+          : copyRef.current.couldNotDetectWard
+      );
+    }
+  }, []);
 
   const setFollow = (v: boolean) => {
     follow.current = v;
     setFollowing(v);
   };
 
+  const placeApproximateLocation = useCallback((loc: LocationInfo) => {
+    if (
+      loc.latitude !== undefined &&
+      loc.longitude !== undefined &&
+      map.current &&
+      pin.current
+    ) {
+      const p: [number, number] = [loc.latitude, loc.longitude];
+      last.current = p;
+      pin.current.setLatLng(p).addTo(map.current);
+      map.current.setView(p, Math.max(map.current.getZoom(), 14));
+    }
+    onLocationChangeRef.current(loc);
+    setFollow(false);
+    setStatus("");
+  }, []);
+
   useEffect(() => {
     let watchId: number | undefined;
     let dead = false;
+    let gotFix = false;
+    let coarseDone = false;
+    let highDone = false;
+
     loadLeaflet()
       .then((L) => {
         if (dead || !el.current || map.current) return;
@@ -124,16 +148,42 @@ export function MapPicker({
         });
         m.on("click", (e: any) => {
           const p: [number, number] = [e.latlng.lat, e.latlng.lng];
+          gotFix = true;
           setFollow(false);
           pin.current.setLatLng(p).addTo(m);
           resolve(p);
         });
         setTimeout(() => m.invalidateSize(), 200);
+
+        const handleGpsFailure = async (err?: GeolocationPositionError) => {
+          if (dead || gotFix || !follow.current) return;
+          if (!window.isSecureContext) {
+            setFollow(false);
+            setStatus(copyRef.current.gpsNeedsHttps);
+            return;
+          }
+          if (err?.code === 1) {
+            setFollow(false);
+            setStatus(copyRef.current.gpsPermissionOff);
+            return;
+          }
+          const ipLoc = await fetchIpFallbackLocation();
+          if (dead || gotFix || !follow.current) return;
+          if (ipLoc) {
+            placeApproximateLocation(ipLoc);
+            return;
+          }
+          setFollow(false);
+          setStatus(err ? gpsMsg(err) : copyRef.current.gpsUnavailable);
+        };
+
         if (!navigator.geolocation) {
-          setStatus(copyRef.current.gpsUnavailable);
+          void handleGpsFailure();
           return;
         }
+
         const onPos = (pos: GeolocationPosition) => {
+          gotFix = true;
           const p: [number, number] = [
             pos.coords.latitude,
             pos.coords.longitude,
@@ -145,13 +195,35 @@ export function MapPicker({
           if (!last.current || dist(last.current, p) > 30) resolve(p);
         };
         onPosRef.current = onPos;
+
+        // Fast coarse fix in parallel so desktop/Wi-Fi browsers resolve immediately.
+        navigator.geolocation.getCurrentPosition(
+          onPos,
+          (e) => {
+            coarseDone = true;
+            if (e.code === 1 || (highDone && !gotFix)) {
+              void handleGpsFailure(e);
+            }
+          },
+          {
+            enableHighAccuracy: false,
+            maximumAge: 120000,
+            timeout: 5000,
+          }
+        );
+
         watchId = navigator.geolocation.watchPosition(
           onPos,
-          (e) => setStatus(gpsMsg(e)),
+          (e) => {
+            highDone = true;
+            if (e.code === 1 || (coarseDone && !gotFix)) {
+              void handleGpsFailure(e);
+            }
+          },
           {
             enableHighAccuracy: true,
-            maximumAge: 5000,
-            timeout: 15000,
+            maximumAge: 10000,
+            timeout: 8000,
           }
         );
       })
@@ -162,7 +234,7 @@ export function MapPicker({
       map.current?.remove();
       map.current = null;
     };
-  }, [gpsMsg, resolve]);
+  }, [gpsMsg, placeApproximateLocation, resolve]);
 
   const selectPresetPin = (presetIndex: number) => {
     const preset = FALLBACK_CITY_PRESETS[presetIndex];
@@ -215,10 +287,30 @@ export function MapPicker({
           setFollow(true);
           last.current = null;
           setStatus(copy.findingLocation);
-          navigator.geolocation?.getCurrentPosition(
+          if (!navigator.geolocation) {
+            void fetchIpFallbackLocation().then((ipLoc) => {
+              if (ipLoc) {
+                placeApproximateLocation(ipLoc);
+              } else {
+                setFollow(false);
+                setStatus(copy.gpsUnavailable);
+              }
+            });
+            return;
+          }
+          getBrowserPositionWithCoarseFallback(
             (p) => onPosRef.current?.(p),
-            (e) => setStatus(gpsMsg(e)),
-            { enableHighAccuracy: true, timeout: 15000 }
+            async (e) => {
+              if (e.code !== 1 && window.isSecureContext) {
+                const ipLoc = await fetchIpFallbackLocation();
+                if (ipLoc) {
+                  placeApproximateLocation(ipLoc);
+                  return;
+                }
+              }
+              setFollow(false);
+              setStatus(gpsMsg(e));
+            }
           );
         }}
       >
