@@ -102,7 +102,7 @@ export function ConfirmationFlow({
 
   async function copyReceipt() {
     if (!ticket) return;
-    const text = `VoiceGov Grievance Ticket\nID: ${ticket.id}\n${copy.categoryKey}: ${displayCategory}\n${copy.departmentKey}: ${displayDepartment}\n${copy.wardAndBodyKey}: ${displayWard}, ${location.authority}\n${copy.summaryKey}: ${displaySummary}\n${copy.filedKey}: ${ticket.at}`;
+    const text = `${copy.receiptTitle}\n${copy.prototypeStatus}\n${copy.ticketIdKey}: ${ticket.id}\n${copy.categoryKey}: ${displayCategory}\n${copy.departmentKey}: ${displayDepartment}\n${copy.wardAndBodyKey}: ${displayWard}, ${location.authority}\n${copy.summaryKey}: ${displaySummary}\n${copy.generatedKey}: ${ticket.at}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(copy.copiedMsg);
@@ -125,7 +125,7 @@ export function ConfirmationFlow({
 
   if (ticket) {
     return (
-      <section aria-label={copy.submittedTitle} className="ff-screen-in space-y-5">
+      <section aria-label={copy.receiptTitle} className="ff-screen-in space-y-5">
         <div className="text-center">
           <div
             className="mx-auto mb-3 flex h-[72px] w-[72px] items-center justify-center rounded-full text-white shadow-[0_0_24px_rgba(47,198,122,0.5)]"
@@ -145,10 +145,10 @@ export function ConfirmationFlow({
               <path d="M5 12.5l4.5 4.5L19 7.5" />
             </svg>
           </div>
-          <H1>{copy.submittedTitle}</H1>
+          <H1>{copy.receiptTitle}</H1>
         </div>
         <GlassCard radius={36} contentClassName="p-5">
-          <LimeBadge>{copy.officialTicketBadge}</LimeBadge>
+          <LimeBadge>{copy.prototypeTicketBadge}</LimeBadge>
           <div className="mt-3 text-[12px] font-bold uppercase tracking-wide text-[#0f5f37]">
             {copy.ticketIdKey}
           </div>
@@ -159,8 +159,8 @@ export function ConfirmationFlow({
           <Row k={copy.departmentKey} v={displayDepartment} />
           <Row k={copy.wardAndBodyKey} v={`${displayWard}, ${location.authority}`} />
           <Row k={copy.summaryKey} v={displaySummary} />
-          <Row k={copy.filedKey} v={ticket.at} />
-          <LimeBadge>{copy.registeredBadge}</LimeBadge>
+          <Row k={copy.generatedKey} v={ticket.at} />
+          <LimeBadge>{copy.prototypeStatus}</LimeBadge>
         </GlassCard>
         <div className="no-print space-y-2.5">
           <GhostPill onClick={copyReceipt}>{copy.copyReceiptBtn}</GhostPill>
@@ -327,6 +327,9 @@ export function ConfirmationFlow({
         )}
       </GlassCard>
 
+      {step === 3 && (
+        <GlassNotice className="text-center">{copy.prototypeStatus}</GlassNotice>
+      )}
       <Cta
         label={step === 3 ? copy.submitGrievanceCta : copy.confirmAndNextCta}
         onClick={advanceOrSubmit}

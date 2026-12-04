@@ -11,7 +11,7 @@ Mobile-first, voice-first civic grievance intake web application for India built
 - **Mandatory 3-Step Confirmation Gate:** Enforces explicit citizen approval at each step:
   1. Confirm Issue Category & Summary
   2. Confirm Detected Ward & Local Authority
-  3. Final Approval -> Official Grievance Ticket ID & Printable/Copyable Receipt
+  3. Final Approval -> Prototype ticket ID & Printable/Copyable Receipt. Filing is simulated: the receipt is generated in the browser and is not sent to a municipality.
 
 ## Local Setup
 
@@ -20,11 +20,11 @@ Mobile-first, voice-first civic grievance intake web application for India built
    npm install
    ```
 
-2. Configure environment variables:
+2. (Optional) Configure environment variables to enable Gemini analysis and Google geocoding:
    ```bash
    cp .env.example .env.local
    ```
-   Edit `.env.local` and set `GEMINI_API_KEY` (and optional fallback keys `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3`, or comma-separated `GEMINI_API_KEYS` for automatic quota rotation) and optionally `GOOGLE_MAPS_SERVER_KEY`. Never prefix them with `NEXT_PUBLIC_`.
+   Add `GEMINI_API_KEY` and, optionally, `GOOGLE_MAPS_SERVER_KEY`. The app starts without `.env.local`; AI analysis shows a clear key-not-set message and location lookup falls back to OpenStreetMap. Never prefix server keys with `NEXT_PUBLIC_`.
 
 3. Run the development server:
    ```bash
@@ -42,12 +42,12 @@ npm start
 ```
 
 ### Docker Compose
-1. Ensure `GEMINI_API_KEY` is exported in your shell or placed in `.env`.
-2. Build and start:
-   ```bash
-   docker compose up --build
-   ```
-3. Visit [http://localhost:3000](http://localhost:3000).
+Build and start without any API keys:
+```bash
+docker compose up --build
+```
+
+Visit [http://localhost:3000](http://localhost:3000). To enable Gemini analysis or Google geocoding, set the corresponding variables in your shell or a local `.env` file before starting Compose; this is optional.
 
 ## Quick start (no keys needed)
 
@@ -55,4 +55,4 @@ npm start
 docker compose up --build   # open http://localhost:3000
 ```
 
-The app starts and shows the language screen without any keys. The map uses OpenStreetMap + Leaflet (no key) with live GPS; `GOOGLE_MAPS_SERVER_KEY` optionally upgrades ward lookup to Google Geocoding. Without `GEMINI_API_KEY` complaint analysis returns a "key not set" message. Copy `.env.example` to `.env` to enable them (compose passes them through).
+The app starts and shows the language screen without any keys. The map uses OpenStreetMap + Leaflet (no key) with live GPS; `GOOGLE_MAPS_SERVER_KEY` optionally enables Google Geocoding. Without `GEMINI_API_KEY`, complaint analysis returns a "key not set" message. To enable either integration, copy `.env.example` to `.env` and add the keys you have.

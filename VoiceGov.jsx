@@ -255,14 +255,15 @@ export function ConfirmFlow({ result, ward, lang, onBack, onSubmit }) {
           <Row k="Ward" v={ward.name} /><Row k="Municipal body" v={ward.body} />
         </>)}
         {step === 3 && (<>
-          <h1 className="mb-3 text-[22px] font-extrabold leading-tight">Final submit</h1>
-          <p className="mb-2.5 text-lg leading-normal">Submit this <b>{result.category}</b> grievance to <b>{ward.name}</b>, {ward.body}?</p>
-          <p className="text-base text-ink">Language: {lang.native} ({lang.en}). You will get a Ticket ID.</p>
+          <h1 className="mb-3 text-[22px] font-extrabold leading-tight">Create prototype receipt</h1>
+          <p className="mb-2.5 text-lg leading-normal">Create a demo receipt for this <b>{result.category}</b> issue in <b>{ward.name}</b>, {ward.body}?</p>
+          <p className="mb-2.5 text-base font-bold text-ink">Prototype only: nothing will be sent to a municipal authority.</p>
+          <p className="text-base text-ink">Language: {lang.native} ({lang.en}). You will get a demo Ticket ID.</p>
         </>)}
       </section>
 
       <Primary className="mt-[18px]" onClick={() => (step < 3 ? setStep(step + 1) : onSubmit())}>
-        {step === 3 ? 'Submit grievance' : 'Confirm & Next'}
+        {step === 3 ? 'Create demo receipt' : 'Confirm & Next'}
       </Primary>
       <Outline className="mt-2.5" onClick={step > 1 ? () => setStep(step - 1) : onBack}>{step > 1 ? 'Back' : 'Re-record complaint'}</Outline>
     </>
@@ -276,10 +277,10 @@ export function Receipt({ ticket, result, ward, onRestart }) {
         <div className="mx-auto mb-2.5 flex h-[72px] w-[72px] items-center justify-center rounded-full bg-emerald-gov text-white">
           <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12l5 5 9-10" /></svg>
         </div>
-        <h1 className="text-[26px] font-extrabold">Grievance submitted</h1>
+        <h1 className="text-[26px] font-extrabold">Prototype receipt</h1>
       </div>
-      <section aria-label="Official grievance ticket" className="overflow-hidden rounded-2xl border-[3px] border-navy">
-        <div className="bg-navy px-4 py-3 text-base font-bold text-white">Official Grievance Ticket</div>
+      <section aria-label="Prototype grievance receipt" className="overflow-hidden rounded-2xl border-[3px] border-navy">
+        <div className="bg-navy px-4 py-3 text-base font-bold text-white">Demo ticket ID</div>
         <Tricolor />
         <dl className="p-4">
           <dt className="text-base font-bold text-ink">Ticket ID</dt>
@@ -289,7 +290,7 @@ export function Receipt({ ticket, result, ward, onRestart }) {
           <dt className="text-base font-bold text-ink">Ward &amp; body</dt>
           <dd className="mb-2.5 text-lg font-bold">{ward.name}, {ward.body}</dd>
           <dt className="text-base font-bold text-ink">Status</dt>
-          <dd><span className="inline-block rounded-full bg-emerald-gov px-3.5 py-1.5 text-base font-bold text-white">Registered</span></dd>
+          <dd><span className="inline-block rounded-full bg-emerald-gov px-3.5 py-1.5 text-base font-bold text-white">Not sent to any authority</span></dd>
         </dl>
       </section>
       <Primary className="mt-[18px]" onClick={onRestart}>File another grievance</Primary>
